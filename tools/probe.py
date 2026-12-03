@@ -44,7 +44,27 @@ def summarize(rows):
     return f"rows={len(rows):4d} dests={dests:3d} nights5-8={in_range:4d}"
 
 
+LATEST = "https://api.travelpayouts.com/aviasales/v3/get_latest_prices"
+print("== get_latest_prices (cache up to ~7 days), round trip")
+for m in ["2027-04-01", "2027-05-01"]:
+    for dest in DESTS:
+        p = {"origin": "JKT", "currency": "idr", "period_type": "month", "beginning_of_period": m,
+             "one_way": "false", "sorting": "price", "limit": 1000, "page": 1}
+        if dest:
+            p["destination"] = dest
+        try:
+            rows = get_json(LATEST, p, headers={"X-Access-Token": TOKEN}).get("data") or []
+            rows = [{"departure_at": r.get("depart_date", ""), "return_at": r.get("return_date", ""),
+                     "destination": r.get("destination")} for r in rows]
+        except ProviderError as e:
+            rows = f"ERR {e}"
+        print(f"latest month={m[:7]} dest={dest or 'ANY':4s} {summarize(rows)}")
+
 base = {"origin": "JKT", "sorting": "price", "limit": 1000, "currency": "idr", "direct": "false"}
+if os.getenv("PROBE_ALL"):
+    pass
+else:
+    sys.exit(0)
 print("== round trip, by market (month 2027-04)")
 for market in ["id", "us", "ru", None]:
     for dest in DESTS:
