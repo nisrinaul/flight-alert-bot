@@ -7,6 +7,9 @@ from urllib.parse import quote
 
 import requests
 
+from baggage import BAG, GROUP_TITLES, NOBAG, bag_note
+from providers.reference import airline_label
+
 log = logging.getLogger("flightbot")
 
 
@@ -58,27 +61,42 @@ def stops_label(n) -> str:
 
 
 def format_alert(alerts: list[dict], airline_names: dict | None = None) -> str:
-    from providers.reference import airline_label
-
+    """One message, alerts grouped by baggage group (bag included first, then LCC no-bag)."""
     names = airline_names or {}
     lines = ["✈️ <b>Low fare alert</b>"]
-    for a in alerts:
-        o = a["offer"]
-        dates = o.depart_date + (f" → {o.return_date}" if o.return_date else " (one-way)")
-        vs = a.get("vs_usual_pct")
-        vs_txt = (f"{vs:+.0f}% vs usual {a['usual']:,.0f}" if vs is not None else "no usual price yet")
-        lines.append("")
-        lines.append(f"<b>{html.escape(o.route)}</b>  {html.escape(dates)}")
-        lines.append(f"💰 <b>{o.price:,.0f} {html.escape(o.currency)}</b> ({vs_txt})")
-        airline = airline_label(o.extra.get("airline", ""), names)
-        stops = stops_label(o.extra.get("transfers"))
-        lines.append(f"🛫 {html.escape(airline)}" + (f" · {stops}" if stops else ""))
-        lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
-        if a.get("live_price") is not None:
-            lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
-        lines.append(f"Source: {html.escape(o.source)} (cached, verify before booking)")
-        lines.append(
-            f'🔗 <a href="{html.escape(google_flights_link(o))}">Google Flights</a> · '
-            f'<a href="{html.escape(aviasales_link(o))}">Aviasales</a>'
-        )
+    for group in (BAG, NOBAG, None):
+        items = [a for a in alerts if a["offer"].extra.get("group") == group]
+        if not items:
+            continue
+        if group:
+            lines += ["", f"<b>{GROUP_TITLES[group]}</b>"]
+        for a in items:
+            lines += _alert_lines(a, names, bag_note if group else None)
+    lines += ["", "<i>Baggage is a rule of thumb by airline. Confirm when booking.</i>"]
     return "\n".join(lines)
+
+
+def _alert_lines(a: dict, names: dict, note_fn) -> list[str]:
+    o = a["offer"]
+    dates = o.depart_date + (f" → {o.return_date}" if o.return_date else " (one-way)")
+    vs = a.get("vs_usual_pct")
+    vs_txt = f"{vs:+.0f}% vs usual {a['usual']:,.0f}" if vs is not None else "no usual price yet"
+    airline = airline_label(o.extra.get("airline", ""), names)
+    stops = stops_label(o.extra.get("transfers"))
+    lines = [
+        "",
+        f"<b>{html.escape(o.origin)} → {html.escape(o.destination)}</b>  {html.escape(dates)}",
+        f"💰 <b>{o.price:,.0f} {html.escape(o.currency)}</b> ({vs_txt})",
+        f"🛫 {html.escape(airline)}" + (f" · {stops}" if stops else ""),
+    ]
+    if note_fn:
+        lines.append(f"🧳 {html.escape(note_fn(o))}")
+    lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
+    if a.get("live_price") is not None:
+        lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
+    lines.append(f"Source: {html.escape(o.source)} (cached, verify before booking)")
+    lines.append(
+        f'🔗 <a href="{html.escape(google_flights_link(o))}">Google Flights</a> · '
+        f'<a href="{html.escape(aviasales_link(o))}">Aviasales</a>'
+    )
+    return lines

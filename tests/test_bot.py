@@ -260,11 +260,72 @@ class AirlineTests(unittest.TestCase):
         self.assertEqual(names["GA"], "Garuda Indonesia")
 
 
+COUNTRIES = {"JKT": "ID", "DPS": "ID", "SIN": "SG", "KUL": "MY", "NRT": "JP"}
+LCC = ["QZ", "AK", "TR", "JT", "QG"]
+
+
+class BaggageTests(unittest.TestCase):
+    def classify(self, *offers):
+        import baggage
+        return baggage.classify(list(offers), LCC, COUNTRIES, "ID", True)
+
+    def test_international_lcc_is_nobag_group(self):
+        o, = self.classify(offer(900_000, dest="SIN", airline="TR"))
+        self.assertEqual(o.extra["group"], "nobag")
+        self.assertEqual(o.route, "JKT-SIN (LCC)")
+
+    def test_domestic_lcc_counts_as_bag_included(self):
+        o, = self.classify(offer(900_000, dest="DPS", airline="QZ"))
+        self.assertEqual(o.extra["group"], "bag")
+        self.assertTrue(o.extra["lcc"] and o.extra["domestic"])
+        self.assertEqual(o.route, "JKT-DPS")
+        import baggage
+        self.assertIn("domestic", baggage.bag_note(o))
+
+    def test_full_service_is_bag_group(self):
+        o, = self.classify(offer(3_000_000, dest="SIN", airline="SQ"))
+        self.assertEqual((o.extra["group"], o.route), ("bag", "JKT-SIN"))
+
+    def test_domestic_rule_can_be_turned_off(self):
+        import baggage
+        o, = baggage.classify([offer(900_000, dest="DPS", airline="QZ")], LCC, COUNTRIES, "ID", False)
+        self.assertEqual(o.extra["group"], "nobag")
+
+    def test_groups_have_separate_usual_prices(self):
+        # SQ to SIN usually ~3M, Scoot to SIN usually ~1M. A 1.5M SQ fare is a deal;
+        # a 1.5M Scoot fare is not, and it must not drag down SQ's usual price.
+        h = history(30, days=20, price=3_000_000, route="JKT-SIN") + \
+            history(30, days=20, price=1_000_000, route="JKT-SIN (LCC)")
+        fares = self.classify(offer(1_500_000, dest="SIN", airline="SQ"), offer(1_500_000, dest="SIN", airline="TR"))
+        got = rules.evaluate(fares, h, empty_state(), NO_MAX, acfg(), NOW)
+        self.assertEqual([(a["offer"].route, a["offer"].extra["airline"]) for a in got], [("JKT-SIN", "SQ")])
+
+    def test_cap_is_per_group(self):
+        fares = self.classify(*[offer(100_000 + i, dest=d, airline=al)
+                                for i, (d, al) in enumerate([("SIN", "SQ"), ("KUL", "MH"), ("NRT", "GA"),
+                                                             ("SIN", "TR"), ("KUL", "AK")])])
+        got = rules.evaluate(fares, [], empty_state(), {"JKT": {**ANY, "max_price": 1_000_000}},
+                             acfg(max_alerts_per_run=2), NOW)
+        groups = [a["offer"].extra["group"] for a in got]
+        self.assertEqual((groups.count("bag"), groups.count("nobag")), (2, 2))
+
+    def test_message_has_both_sections(self):
+        from alerts import format_alert
+        bag, nobag = self.classify(offer(2_000_000, dest="SIN", airline="SQ"), offer(900_000, dest="KUL", airline="AK"))
+        msg = format_alert([{"offer": o, "reasons": ["x"], "vs_usual_pct": None, "usual": None} for o in (bag, nobag)],
+                           {"SQ": "Singapore Airlines", "AK": "AirAsia"})
+        self.assertLess(msg.index("Checked bag usually included"), msg.index("NOT included"))
+        self.assertIn("Singapore Airlines (SQ)", msg)
+        self.assertIn("checked bag usually extra", msg)
+
+
 class RunTests(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(main, "utcnow", return_value=NOW)   # window = Apr 3 .. Jun 3 2027
-        p.start()
-        self.addCleanup(p.stop)
+        for target, value in ((main, ("utcnow", NOW)),                       # window = Apr 3 .. Jun 3 2027
+                              (main.reference, ("load_city_countries", COUNTRIES))):
+            p = mock.patch.object(target, value[0], return_value=value[1])
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_fares_under_4_months_out_are_dropped(self):
         tmp = tempfile.mkdtemp()

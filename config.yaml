@@ -24,6 +24,33 @@ routes:
     max_price: null          # e.g. 3000000 to also alert on any fare under Rp3jt
     direct_only: false
 
+# Fares are split into two groups, each with its own "usual" price and alerts:
+#   1. "LCC (no bag)": low-cost airlines below on INTERNATIONAL routes (checked bag usually extra)
+#   2. "bag included": everything else, incl. LCCs on domestic Indonesian routes (bag usually included)
+# The price data has no baggage field, so this is a rule of thumb by airline.
+baggage:
+  home_country: ID                 # domestic = both ends in this country
+  domestic_lcc_includes_bag: true  # LCC domestic fares in Indonesia usually include a bag
+  lcc_airlines:
+    - QZ   # Indonesia AirAsia
+    - AK   # AirAsia (Malaysia)
+    - D7   # AirAsia X
+    - FD   # Thai AirAsia
+    - XJ   # Thai AirAsia X
+    - Z2   # AirAsia Philippines
+    - TR   # Scoot
+    - JQ   # Jetstar
+    - 3K   # Jetstar Asia
+    - GK   # Jetstar Japan
+    - VJ   # VietJet
+    - VZ   # Thai VietJet
+    - 5J   # Cebu Pacific
+    - DG   # Cebu Pacific (CebGo)
+    - IU   # Super Air Jet
+    - JT   # Lion Air
+    - QG   # Citilink
+    - IW   # Wings Air
+
 alerts:
   below_usual_pct: 30       # alert when a route's cheapest fare is >= 30% below its usual price
   usual_window_days: 60     # "usual" = median of that route's cheapest fare per run over this window
@@ -33,7 +60,7 @@ alerts:
   drop_pct: null            # optional extra rule, e.g. 15 = alert on a 15% drop vs last run
   dedupe_days: 7            # don't re-alert the same route within this many days
   redrop_pct: 5             # ...unless the price fell at least this % further
-  max_alerts_per_run: 5     # cap message size
+  max_alerts_per_run: 5     # cap per group (so up to 5 bag-included + 5 LCC per message)
 
 history_keep_days: 90       # older rows are pruned from state/history.csv
 

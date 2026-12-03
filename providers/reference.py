@@ -1,8 +1,10 @@
-"""Airline code -> name lookup, from Travelpayouts' free static data file.
+"""Reference data from Travelpayouts' free static files (no token, no quota).
 
-The file is fetched at most once a month, and only on runs that have an alert
-to send, then cached in state/airlines.json. If the fetch fails, the cached
-copy (or the bare IATA code) is used instead.
+- airlines.json: airline code -> name
+- cities.json:   city code -> country code (to tell domestic from international)
+
+Each file is fetched at most once a month and cached in state/. If a fetch
+fails, the cached copy (or a small built-in fallback) is used instead.
 """
 from __future__ import annotations
 
@@ -12,8 +14,16 @@ import os
 
 from . import ProviderError, get_json
 
-URL = "https://api.travelpayouts.com/data/en/airlines.json"
+AIRLINES_URL = "https://api.travelpayouts.com/data/en/airlines.json"
+CITIES_URL = "https://api.travelpayouts.com/data/en/cities.json"
 log = logging.getLogger("flightbot")
+
+# Used only if cities.json can't be fetched: common Indonesian city codes.
+FALLBACK_ID_CITIES = {
+    "JKT", "CGK", "HLP", "DPS", "SUB", "KNO", "UPG", "JOG", "YIA", "SRG", "SOC", "BTH", "PKU", "PLM", "BPN",
+    "BDJ", "PNK", "MDC", "LOP", "LBJ", "KOE", "DJJ", "AMQ", "BTJ", "PDG", "TKG", "DTB", "BDO", "MLG", "BWX",
+    "TNJ", "DJB", "BKS", "PGK", "TRK", "SOQ", "TTE", "GTO", "PKY", "BMU", "KDI", "LUW", "TJQ", "FLZ", "SQG",
+}
 
 
 def parse_airlines(rows) -> dict[str, str]:
@@ -26,26 +36,39 @@ def parse_airlines(rows) -> dict[str, str]:
     return names
 
 
-def load_airline_names(state_dir: str, month: str, write: bool = True) -> dict[str, str]:
-    path = os.path.join(state_dir, "airlines.json")
+def parse_cities(rows) -> dict[str, str]:
+    return {r["code"]: r["country_code"] for r in rows or [] if r.get("code") and r.get("country_code")}
+
+
+def _cached_fetch(state_dir: str, filename: str, url: str, parser, month: str, write: bool) -> dict:
+    path = os.path.join(state_dir, filename)
     cached = {}
     try:
         with open(path, encoding="utf-8") as f:
             cached = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         pass
-    if cached.get("fetched") == month and cached.get("names"):
-        return cached["names"]
+    if cached.get("fetched") == month and cached.get("data"):
+        return cached["data"]
     try:
-        names = parse_airlines(get_json(URL, {}))
+        data = parser(get_json(url, {}))
     except ProviderError as e:
-        log.warning("airline names fetch failed (%s); using cached/codes", e)
-        return cached.get("names", {})
-    if names and write:
+        log.warning("%s fetch failed (%s); using cached copy", filename, e)
+        return cached.get("data", {})
+    if data and write:
         os.makedirs(state_dir, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"fetched": month, "names": names}, f, sort_keys=True)
-    return names or cached.get("names", {})
+            json.dump({"fetched": month, "data": data}, f, sort_keys=True, separators=(",", ":"))
+    return data or cached.get("data", {})
+
+
+def load_airline_names(state_dir: str, month: str, write: bool = True) -> dict[str, str]:
+    return _cached_fetch(state_dir, "airlines.json", AIRLINES_URL, parse_airlines, month, write)
+
+
+def load_city_countries(state_dir: str, month: str, write: bool = True) -> dict[str, str]:
+    data = _cached_fetch(state_dir, "cities.json", CITIES_URL, parse_cities, month, write)
+    return data or {c: "ID" for c in FALLBACK_ID_CITIES}
 
 
 def airline_label(code: str, names: dict[str, str]) -> str:

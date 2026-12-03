@@ -15,6 +15,7 @@ from datetime import date, datetime, timezone
 
 import yaml
 
+import baggage
 import rules
 from alerts import Telegram, format_alert
 from providers import ProviderError, reference, serpapi, travelpayouts
@@ -153,6 +154,13 @@ def run(args) -> int:
         offers = [o for o in offers if in_window(o, start, end)]
         log.info("fetched %d fares across %d route(s) x %d month(s); %d errors",
                  len(offers), len(routes), len(months), errors)
+
+    # Split into "checked bag usually included" vs "LCC, no bag" groups (tracked as separate routes).
+    if offers:
+        bcfg = cfg.get("baggage") or {}
+        countries = reference.load_city_countries(state_dir, now.strftime("%Y-%m"), write=not args.dry_run)
+        baggage.classify(offers, bcfg.get("lcc_airlines", []), countries,
+                         bcfg.get("home_country", "ID"), bcfg.get("domestic_lcc_includes_bag", True))
 
     best = rules.best_per_date(offers)
 

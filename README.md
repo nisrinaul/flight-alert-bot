@@ -20,6 +20,12 @@ Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, priced 
 
 **Departure window is rolling:** every run only considers flights departing **at least 4 months** and at most 6 months after the day of that check. For example, a check on Dec 3 2026 covers departures from Apr 3 to Jun 3 2027. Change this with `window.min_months_ahead` / `max_months_ahead`.
 
+**Two result groups, by checked baggage.** The price data has no baggage field, so fares are grouped by airline as a rule of thumb (list in `config.yaml` → `baggage.lcc_airlines`):
+1. **🎒 Low-cost, checked bag usually NOT included:** LCCs (AirAsia, Scoot, Jetstar, VietJet, Cebu Pacific, Lion group, Citilink, Super Air Jet) on **international** routes.
+2. **🧳 Checked bag usually included:** full-service airlines, **plus LCCs on domestic Indonesian routes**, since LCC domestic fares in Indonesia usually include a checked bag. Toggle this with `domestic_lcc_includes_bag`.
+
+Each group is tracked separately per destination (e.g. `JKT-SIN` vs `JKT-SIN (LCC)`), with its own usual price, dedupe, and up to 5 alerts per message. That way a cheap Scoot fare never hides a deal on Singapore Airlines, and vice versa. Country data for "domestic" comes from Travelpayouts' free `cities.json`, cached monthly in `state/cities.json`.
+
 Alerts show the **airline name** (e.g. "AirAsia Indonesia (QZ)") and the number of stops. Names come from Travelpayouts' free airline list, fetched at most once a month and cached in `state/airlines.json`. The airline shown is the carrier of the first flight.
 
 ### Alert rules

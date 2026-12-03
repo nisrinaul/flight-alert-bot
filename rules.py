@@ -111,7 +111,14 @@ def evaluate(offers, history, alert_state, routes_cfg: dict, acfg: dict, now: da
         alerts.append({"offer": o, "reasons": reasons, "vs_usual_pct": vs, "usual": stats["usual"]})
 
     alerts.sort(key=lambda a: (a["vs_usual_pct"] if a["vs_usual_pct"] is not None else 0, a["offer"].price))
-    return alerts[: acfg.get("max_alerts_per_run", 5)]
+    # Cap applies per baggage group, so one group can't crowd out the other.
+    cap, kept, per_group = acfg.get("max_alerts_per_run", 5), [], {}
+    for a in alerts:
+        g = a["offer"].extra.get("group", "")
+        if per_group.get(g, 0) < cap:
+            per_group[g] = per_group.get(g, 0) + 1
+            kept.append(a)
+    return kept
 
 
 def record_sent(alert_state: dict, alerts: list[dict], now: datetime) -> None:
