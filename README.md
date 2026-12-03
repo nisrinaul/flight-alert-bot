@@ -1,0 +1,85 @@
+# Flight Price Alert Bot
+
+This bot runs on a schedule and checks cached fares from the Travelpayouts (Aviasales) Data API. When a fare is unusually low, it messages you on Telegram. It is plain Python with no LLM calls and no scraping, and all of it runs on free tiers: **$0/month**.
+
+## How it works
+
+Each run (2×/day, from GitHub Actions cron):
+
+1. Loads `config.yaml` and `state/usage.json`. If `enabled: false`, it stops and makes no API calls.
+2. Makes **one Travelpayouts call per route per departure month** (not per day), within a hard monthly cap. Responses are cached inside the run.
+3. Keeps the cheapest fare per route and date pair, then appends those rows to `state/history.csv`.
+4. Checks the alert rules (below) and dedupes them against `state/alerts.json`.
+5. Sends one Telegram message listing up to 5 deals, each with Google Flights and Aviasales links.
+6. If `serpapi.enabled: true` and budget remains, it also checks the top 1–3 deals live on Google Flights via SerpApi. This is **off by default**.
+7. Sends a one-time warning at 80% of any provider cap, plus a monthly "bot is alive" heartbeat.
+8. Commits `state/` back to the repo.
+
+### Alert rules
+A fare triggers an alert when **any** of these is true:
+- Price ≤ the route's `max_price`.
+- Price ≤ the 10th percentile of that route's history, once the history covers **≥14 days and ≥20 data points**.
+- The route's cheapest fare dropped **≥15%** vs the previous run's cheapest.
+
+**Dedupe:** the same route and dates are not re-alerted within 7 days unless the price falls a further 5% or more.
+
+## Verified free-tier limits (checked 2026-12-03)
+
+| Service | What I found | Source |
+|---|---|---|
+| Travelpayouts Data API | Free with an affiliate account token. `GET /aviasales/v3/prices_for_dates` returns the cheapest fares **found by Aviasales users in the last ~48 hours**, so it is cached, not live. The token goes in the `X-Access-Token` header or a `token` param. The rate limit table lists **600** for `/v3/prices_for_dates` (per-minute window, shown in the `X-Rate-Limit-*` headers). | [Data API](https://support.travelpayouts.com/hc/en-us/articles/203956163), [Rate limits](https://support.travelpayouts.com/hc/en-us/articles/4402565416594) |
+| SerpApi | Free plan: **250 searches/month**, 50/hour. No card needed, and unused searches don't roll over. This bot caps itself at **200** (80%). | [Pricing](https://serpapi.com/pricing) |
+| GitHub Actions | **Public repos: free** on standard runners. Private repos on GitHub Free: **2,000 min/month** included per GitHub's billing docs. (Some third-party posts say late-2026 accounts get a dollar allowance instead of minutes. Check your billing page.) Scheduled workflows in **public** repos are auto-disabled after **60 days** of no repo activity. | [Billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions), [Disable/enable](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) |
+
+**Caveats:** the Travelpayouts support pages blocked automated fetching (HTTP 403), so the endpoint details above come from search excerpts of those pages. Before you rely on them, open the two links in a browser and confirm three things: (a) the `prices_for_dates` params (`departure_at` as `YYYY-MM`, `one_way`, `currency`, `market`, `limit`), (b) whether the `link` field is still returned, and (c) any terms about personal or non-affiliate use. Travelpayouts is an affiliate program, so personal-only use may be against its terms. Check before relying on it long-term.
+
+### Expected usage
+- Travelpayouts: routes × months × 2 runs/day × 30 days. With 1 route and 2 months that is **~120 calls/month** (cap: 2,000).
+- GitHub Actions: about 30–60 s per run × 60 runs, which is **≤ 60 min/month**. That fits easily in a private repo's free allowance, so **a private repo is fine**. A public repo also works, since no secrets live in code and price history is harmless.
+- SerpApi (if enabled): ≤ 2 calls per run, and only on runs that produced an alert. Hard cap: 200/month.
+
+## Setup
+
+1. **Telegram bot:** message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token. Then send any message to your new bot and open `https://api.telegram.org/bot<TOKEN>/getUpdates`. Your chat id is `result[0].message.chat.id`.
+2. **Travelpayouts:** sign up at travelpayouts.com, then go to Profile → **API token** and copy it.
+3. **(Optional) SerpApi:** sign up on the **Free** plan and copy the API key. **Do not add a card.**
+4. **GitHub repo:** create a repo (private or public) and push this folder. Under Settings → Secrets and variables → Actions → *New repository secret*, add:
+   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TRAVELPAYOUTS_TOKEN`, and optionally `SERPAPI_KEY`.
+   Then go to Settings → Actions → General → Workflow permissions and make sure "Read and write" is allowed, or rely on the `permissions:` block in the workflow.
+5. **Edit `config.yaml`:** set your routes (IATA codes), trip type, trip length, `max_price`, and currency.
+6. **First run:** go to Actions → *Check flight prices* → **Run workflow** (leave "Send a Telegram test message" ticked). Check that you get a Telegram test message (and probably the monthly heartbeat), and that a commit adds `state/history.csv`.
+
+## Local use
+
+```bash
+python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                              # fill in tokens; .env is gitignored
+python main.py --dry-run                          # fetch read-only, print alerts, write nothing
+python -m unittest discover -s tests -v
+```
+
+`--dry-run` prints alerts instead of sending them, skips SerpApi entirely, and writes no state. Its only network activity is the read-only Travelpayouts fetch.
+
+## Guardrails (staying at $0)
+
+| Guardrail | Where |
+|---|---|
+| Hard monthly call cap per provider (skips the provider and logs it) | `providers.*.monthly_call_cap`, `state/usage.json` |
+| 2 runs/day | `.github/workflows/check.yml` cron `0 7,19 * * *` |
+| One call per route/month, plus an in-run cache | `main.fetch_all` |
+| SerpApi off by default, max 1–3 calls/run, confirms top candidates only | `providers.serpapi` |
+| Telegram warning at 80% of any cap (once/month) | `budget_warning_pct` |
+| Kill switch | `enabled: false` |
+| Keep-alive: state commits each run, plus a monthly API re-enable job, plus a heartbeat message | `keepalive.yml`, heartbeat in `main.py` |
+| One retry on errors/timeouts, then log and exit 0. Never loops. | `providers.get_json`, `main.main` |
+| 5-minute job timeout | workflows |
+| No secrets in code; `.env` gitignored; tokens redacted from logs | `.gitignore`, `providers._redact` |
+
+Never add a payment card to Travelpayouts, SerpApi, or GitHub. Without one, nothing can bill you: at worst a provider refuses calls past its quota.
+
+## Notes and risks
+- Travelpayouts fares are a **cache** of recent user searches. Treat an alert as "worth checking", then confirm the price on the booking site. Fares can vanish fast.
+- If your route returns few or no fares (check `state/history.csv` after a few runs), coverage is thin. The fallback is enabling SerpApi within its 250/month free quota. With 1 route, 2 runs/day, and checks only on alert runs, that stays well under the cap.
+- "Skip dates already in alert state" saves no API calls here, because calls are already per month and not per date. Dedupe handles the repeat-alert side.
+- `state/history.csv` grows by about (routes × ~60 dates) rows per run, roughly a few MB per year. That's fine to keep in git, and you can trim old rows anytime.

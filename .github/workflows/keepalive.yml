@@ -1,0 +1,23 @@
+name: Keep schedule alive
+
+# GitHub disables scheduled workflows in public repos after 60 days without
+# repo activity. The price check commits state/ on most runs, which already
+# counts as activity; this monthly job is a backup that re-enables the
+# schedule through the API, without adding commits.
+on:
+  schedule:
+    - cron: "0 6 1 * *"   # 06:00 UTC on the 1st of each month
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Re-enable the price check workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/check.yml/enable"

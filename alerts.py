@@ -1,0 +1,72 @@
+"""Telegram sending and alert message formatting."""
+from __future__ import annotations
+
+import html
+import logging
+from urllib.parse import quote
+
+import requests
+
+log = logging.getLogger("flightbot")
+
+
+class Telegram:
+    def __init__(self, token: str | None, chat_id: str | None, dry_run: bool = False):
+        self.token, self.chat_id, self.dry_run = token, chat_id, dry_run
+
+    def send(self, text: str) -> bool:
+        if self.dry_run:
+            print("---- [dry-run] Telegram message ----\n" + text + "\n------------------------------------")
+            return True
+        if not self.token or not self.chat_id:
+            log.error("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set; message not sent")
+            return False
+        url = f"https://api.telegram.org/bot{self.token}/sendMessage"
+        payload = {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+        for attempt in (1, 2):  # one retry, never loop
+            try:
+                r = requests.post(url, json=payload, timeout=20)
+                if r.ok:
+                    return True
+                log.warning("Telegram HTTP %s: %s", r.status_code, r.text[:200])
+            except requests.RequestException as e:
+                log.warning("Telegram send failed: %s", type(e).__name__)
+        return False
+
+
+def google_flights_link(o) -> str:
+    q = f"Flights from {o.origin} to {o.destination} on {o.depart_date}"
+    if o.return_date:
+        q += f" through {o.return_date}"
+    else:
+        q += " one way"
+    return "https://www.google.com/travel/flights?q=" + quote(q)
+
+
+def aviasales_link(o) -> str:
+    if o.link:
+        return o.link
+    d = o.depart_date[8:10] + o.depart_date[5:7]
+    r = (o.return_date[8:10] + o.return_date[5:7]) if o.return_date else ""
+    return f"https://www.aviasales.com/search/{o.origin}{d}{o.destination}{r}1"
+
+
+def format_alert(alerts: list[dict]) -> str:
+    lines = ["✈️ <b>Low fare alert</b>"]
+    for a in alerts:
+        o = a["offer"]
+        dates = o.depart_date + (f" → {o.return_date}" if o.return_date else " (one-way)")
+        vs = a.get("vs_avg_pct")
+        vs_txt = f"{vs:+.0f}% vs 30-day avg" if vs is not None else "no 30-day avg yet"
+        lines.append("")
+        lines.append(f"<b>{html.escape(o.route)}</b>  {html.escape(dates)}")
+        lines.append(f"💰 <b>{o.price:,.0f} {html.escape(o.currency)}</b> ({vs_txt})")
+        lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
+        if a.get("live_price") is not None:
+            lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
+        lines.append(f"Source: {html.escape(o.source)} (cached, verify before booking)")
+        lines.append(
+            f'🔗 <a href="{html.escape(google_flights_link(o))}">Google Flights</a> · '
+            f'<a href="{html.escape(aviasales_link(o))}">Aviasales</a>'
+        )
+    return "\n".join(lines)
