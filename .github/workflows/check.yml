@@ -9,6 +9,10 @@ on:
         description: "Send a Telegram test message"
         type: boolean
         default: true
+      send_digest:
+        description: "Send the weekly digest now"
+        type: boolean
+        default: false
       dry_run:
         description: "Dry run (print alerts, no Telegram, no state commit)"
         type: boolean
@@ -44,6 +48,7 @@ jobs:
         run: |
           ARGS=""
           if [ "${{ inputs.test_message }}" = "true" ]; then ARGS="$ARGS --test-message"; fi
+          if [ "${{ inputs.send_digest }}" = "true" ]; then ARGS="$ARGS --digest"; fi
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           python main.py $ARGS
 

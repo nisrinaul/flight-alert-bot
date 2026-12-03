@@ -73,7 +73,15 @@ def is_duplicate(sent: dict, key: str, price: float, now: datetime, dedupe_days:
     return price > prev["price"] * (1 - redrop_pct / 100)
 
 
-def evaluate(offers, history, alert_state, routes_cfg: dict, acfg: dict, now: datetime) -> list[dict]:
+def alternatives(offers, chosen, n: int = 3, within_pct: float = 10) -> list:
+    """Other date pairs on the same route priced within `within_pct` of the chosen fare."""
+    limit = chosen.price * (1 + within_pct / 100)
+    alts = [o for o in offers if o.route == chosen.route and o.key != chosen.key and o.price <= limit]
+    return sorted(alts, key=lambda o: (o.price, o.depart_date))[:n]
+
+
+def evaluate(offers, history, alert_state, routes_cfg: dict, acfg: dict, now: datetime,
+             region_caps: dict | None = None) -> list[dict]:
     """Return alert dicts (offer, reasons, vs_usual_pct, usual), cheapest-vs-usual first, deduped and capped.
 
     `history` must be the history from BEFORE this run so the current prices
@@ -96,6 +104,10 @@ def evaluate(offers, history, alert_state, routes_cfg: dict, acfg: dict, now: da
         max_price = rcfg.get("max_price")
         if max_price is not None and o.price <= max_price:
             reasons.append(f"≤ your max {max_price:,.0f}")
+        region = o.extra.get("region", "")
+        region_cap = (region_caps or {}).get(region)
+        if region_cap is not None and o.price <= region_cap:
+            reasons.append(f"≤ your {region.replace('_', ' ')} cap {region_cap:,.0f}")
         if below_pct is not None and usual and o.price <= usual * (1 - below_pct / 100):
             reasons.append(f"{100 * (1 - o.price / usual):.0f}% below usual ({usual:,.0f})")
         if pctl is not None and enough and o.price <= percentile(stats["prices"], pctl):

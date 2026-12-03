@@ -36,8 +36,16 @@ def parse_airlines(rows) -> dict[str, str]:
     return names
 
 
-def parse_cities(rows) -> dict[str, str]:
-    return {r["code"]: r["country_code"] for r in rows or [] if r.get("code") and r.get("country_code")}
+def parse_cities(rows) -> dict[str, dict]:
+    """city code -> {"country": "ID", "name": "Denpasar"}."""
+    out = {}
+    for r in rows or []:
+        code, country = r.get("code"), r.get("country_code")
+        if not code or not country:
+            continue
+        name = r.get("name") or (r.get("name_translations") or {}).get("en") or code
+        out[code] = {"country": country, "name": name}
+    return out
 
 
 def _cached_fetch(state_dir: str, filename: str, url: str, parser, month: str, write: bool) -> dict:
@@ -66,9 +74,20 @@ def load_airline_names(state_dir: str, month: str, write: bool = True) -> dict[s
     return _cached_fetch(state_dir, "airlines.json", AIRLINES_URL, parse_airlines, month, write)
 
 
-def load_city_countries(state_dir: str, month: str, write: bool = True) -> dict[str, str]:
-    data = _cached_fetch(state_dir, "cities.json", CITIES_URL, parse_cities, month, write)
-    return data or {c: "ID" for c in FALLBACK_ID_CITIES}
+def load_cities(state_dir: str, month: str, write: bool = True) -> dict[str, dict]:
+    """city code -> {"country", "name"}; falls back to known Indonesian codes if unavailable."""
+    data = _cached_fetch(state_dir, "cities_v2.json", CITIES_URL, parse_cities, month, write)
+    return data or {c: {"country": "ID", "name": c} for c in FALLBACK_ID_CITIES}
+
+
+def city_countries(cities: dict[str, dict]) -> dict[str, str]:
+    return {code: c["country"] for code, c in cities.items()}
+
+
+def place_label(code: str, cities: dict[str, dict]) -> str:
+    """'Denpasar (DPS)', or just the code if unknown."""
+    name = (cities.get(code) or {}).get("name")
+    return f"{name} ({code})" if name and name != code else code
 
 
 def airline_label(code: str, names: dict[str, str]) -> str:

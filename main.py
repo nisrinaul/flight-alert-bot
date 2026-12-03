@@ -16,6 +16,10 @@ from datetime import date, datetime, timezone
 import yaml
 
 import baggage
+import charts
+import destinations
+import digest
+import health
 import rules
 from alerts import Telegram, format_alert
 from providers import ProviderError, reference, serpapi, travelpayouts
@@ -102,6 +106,14 @@ def departure_window(wcfg: dict, today: date) -> tuple[date, date]:
     return start, end
 
 
+def history_rows(route_best: dict, now: datetime) -> list[dict]:
+    return [
+        {"timestamp": now.isoformat(), "route": o.route, "depart_date": o.depart_date,
+         "return_date": o.return_date, "price": o.price, "currency": o.currency, "source": o.source}
+        for o in route_best.values()
+    ]
+
+
 def in_window(o, start: date, end: date) -> bool:
     return start <= date.fromisoformat(o.depart_date) <= end
 
@@ -140,7 +152,7 @@ def run(args) -> int:
     currency = cfg.get("currency", "usd")
 
     # 1. Fetch (Travelpayouts, free)
-    offers = []
+    offers, calls, errors, raw_count = [], 0, 0, 0
     tp_token = os.getenv("TRAVELPAYOUTS_TOKEN")
     if not pcfg.get("travelpayouts", {}).get("enabled", True):
         log.info("travelpayouts disabled in config")
@@ -150,25 +162,43 @@ def run(args) -> int:
         def tp_fetch(r, m):
             return travelpayouts.fetch_month(r, m, currency, cfg.get("market", "us"), tp_token)
 
-        offers, _, errors = fetch_all(routes, months, budget, tp_fetch)
+        offers, skipped, errors = fetch_all(routes, months, budget, tp_fetch)
+        calls, raw_count = len(routes) * len(months) - skipped, len(offers)
         offers = [o for o in offers if in_window(o, start, end)]
-        log.info("fetched %d fares across %d route(s) x %d month(s); %d errors",
-                 len(offers), len(routes), len(months), errors)
+        log.info("fetched %d fares (%d in window) across %d route(s) x %d month(s); %d errors",
+                 raw_count, len(offers), len(routes), len(months), errors)
 
-    # Split into "checked bag usually included" vs "LCC, no bag" groups (tracked as separate routes).
+    month = now.strftime("%Y-%m")
+    cities = reference.load_cities(state_dir, month, write=not args.dry_run) if offers else {}
+
+    # Destination filters (regions / countries / cities), then the two baggage groups.
+    dcfg = cfg.get("destinations") or {}
+    bcfg = cfg.get("baggage") or {}
     if offers:
-        bcfg = cfg.get("baggage") or {}
-        countries = reference.load_city_countries(state_dir, now.strftime("%Y-%m"), write=not args.dry_run)
-        baggage.classify(offers, bcfg.get("lcc_airlines", []), countries,
+        destinations.annotate(offers, cities)
+        offers = destinations.filter_offers(offers, dcfg)
+        baggage.classify(offers, bcfg.get("lcc_airlines", []), reference.city_countries(cities),
                          bcfg.get("home_country", "ID"), bcfg.get("domestic_lcc_includes_bag", True))
+        baggage.annotate_bag_fees(offers, bcfg)
 
     best = rules.best_per_date(offers)
 
     # 2. Evaluate against history from before this run
     history = read_history(hist_path)
     alert_state = load_alert_state(alerts_path)
-    found = rules.evaluate(best, history, alert_state, routes_lookup(routes), cfg["alerts"], now)
+    acfg = cfg["alerts"]
+    found = rules.evaluate(best, history, alert_state, routes_lookup(routes), acfg, now,
+                           region_caps=dcfg.get("region_max_price"))
+    for a in found:
+        a["alternatives"] = rules.alternatives(best, a["offer"], acfg.get("alternative_dates", 3),
+                                               acfg.get("alternative_within_pct", 10))
     route_best = rules.cheapest_per_route(best)
+
+    # Data-source health: warn after N empty runs in a row, and again when it recovers.
+    msg = health.update(alert_state.setdefault("health", {}), calls, raw_count, errors,
+                        int(cfg.get("health_alert_after_runs", 3)))
+    if msg:
+        tg.send(msg)
 
     # 3. Optional live confirmation (SerpApi), budget-guarded, never in dry-run
     sp = pcfg.get("serpapi", {})
@@ -188,12 +218,25 @@ def run(args) -> int:
                     log.warning("serpapi check failed: %s", e)
 
     # 4. Send alerts
+    want_digest = bool(route_best) and (args.digest or digest.is_due(cfg.get("digest") or {}, alert_state, now))
+    airlines = reference.load_airline_names(state_dir, month, write=not args.dry_run) if (found or want_digest) else {}
     if found:
-        airlines = reference.load_airline_names(state_dir, now.strftime("%Y-%m"), write=not args.dry_run)
-        if tg.send(format_alert(found, airlines)) and not args.dry_run:
+        if tg.send(format_alert(found, airlines, cities)) and not args.dry_run:
             rules.record_sent(alert_state, found, now)
     else:
         log.info("no alerts this run")
+
+    # 4b. Weekly digest (+ price chart)
+    if want_digest:
+        text, chart_routes = digest.build(route_best, history, now, cities, airlines, acfg,
+                                          int((cfg.get("digest") or {}).get("top_n", 10)))
+        sent = tg.send(text)
+        png = charts.price_chart(history + history_rows(route_best, now), chart_routes, digest.chart_labels(chart_routes, route_best, cities),
+                                 now, acfg.get("usual_window_days", 60), currency)
+        if png:
+            tg.send_photo(png, "Daily cheapest fare for this week's cheapest destinations")
+        if sent and not args.dry_run:
+            digest.mark_sent(alert_state, now)
 
     # 5. Budget warnings + monthly heartbeat
     for p in budget.pending_warnings():
@@ -203,7 +246,9 @@ def run(args) -> int:
     if budget.data.get("last_heartbeat") != budget.month:
         tracked = len(history) + len(route_best)
         lows = sorted(route_best.values(), key=lambda o: o.price)[:5]
-        low_txt = ", ".join(f"{o.route} {o.price:,.0f} {o.currency}" for o in lows) or "no fares fetched"
+        low_txt = ", ".join(
+            f"{reference.place_label(o.destination, cities)}{' (LCC)' if o.extra.get('group') == baggage.NOBAG else ''} "
+            f"{o.price:,.0f} {o.currency}" for o in lows) or "no fares fetched"
         if tg.send(f"💓 Flight bot is alive. {tracked} prices tracked across {len(route_best)} route(s) this run. "
                    f"Cheapest now: {low_txt}. Calls this month: {dict(budget.data['calls'])}"):
             budget.data["last_heartbeat"] = budget.month
@@ -213,11 +258,7 @@ def run(args) -> int:
         log.info("dry-run: state not written")
         return 0
     # One history row per route per run (that run's cheapest fare), pruned to keep the repo small.
-    new_rows = [
-        {"timestamp": now.isoformat(), "route": o.route, "depart_date": o.depart_date,
-         "return_date": o.return_date, "price": o.price, "currency": o.currency, "source": o.source}
-        for o in route_best.values()
-    ]
+    new_rows = history_rows(route_best, now)
     write_history(hist_path, rules.prune_history(history, now, cfg.get("history_keep_days", 90)) + new_rows)
     alert_state["last_best"].update({r: o.price for r, o in route_best.items()})
     save_alert_state(alerts_path, alert_state)
@@ -229,6 +270,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dry-run", action="store_true", help="print alerts instead of sending; no SerpApi; no state writes")
     p.add_argument("--test-message", action="store_true", help="send a Telegram test message first")
+    p.add_argument("--digest", action="store_true", help="send the weekly digest now, whatever the day")
     p.add_argument("--config", help="path to config.yaml")
     p.add_argument("--state-dir", help="directory for history/usage/alerts files")
     args = p.parse_args(argv)

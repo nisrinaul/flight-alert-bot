@@ -50,6 +50,28 @@ baggage:
     - JT   # Lion Air
     - QG   # Citilink
     - IW   # Wings Air
+  # Estimated checked-bag fee (per ROUND TRIP, in your currency) added to LCC no-bag fares
+  # in alerts and the digest, so you can compare totals. These are rough guesses: adjust them.
+  bag_fee_estimate: 600000
+  bag_fee_by_airline: {}           # e.g. {QZ: 500000, TR: 700000}
+
+# Which destinations to keep when searching "anywhere". Empty lists = no filter.
+# Regions: southeast_asia, east_asia, south_asia, oceania, middle_east, europe, americas, africa
+destinations:
+  include_regions: []              # e.g. [southeast_asia, east_asia]
+  include_countries: []            # e.g. [ID, JP], added on top of include_regions
+  exclude_countries: []            # e.g. [CN]
+  exclude_cities: []               # e.g. [BTH, TNJ]
+  region_max_price: {}             # alert whenever a fare is under this, e.g. {southeast_asia: 2000000}
+
+# Weekly summary: cheapest destinations per group, biggest discounts, and a price chart.
+digest:
+  enabled: true
+  weekday: sunday                  # sent on the first run that day (07:00 UTC = 14:00 WIB)
+  top_n: 10
+
+# Warn on Telegram when the price source returns nothing for this many runs in a row.
+health_alert_after_runs: 3
 
 alerts:
   below_usual_pct: 30       # alert when a route's cheapest fare is >= 30% below its usual price
@@ -61,6 +83,8 @@ alerts:
   dedupe_days: 7            # don't re-alert the same route within this many days
   redrop_pct: 5             # ...unless the price fell at least this % further
   max_alerts_per_run: 5     # cap per group (so up to 5 bag-included + 5 LCC per message)
+  alternative_dates: 3      # also list up to this many other cheap date pairs per alert
+  alternative_within_pct: 10  # ...priced within this % of the alerted fare
 
 history_keep_days: 90       # older rows are pruned from state/history.csv
 

@@ -261,7 +261,146 @@ class AirlineTests(unittest.TestCase):
 
 
 COUNTRIES = {"JKT": "ID", "DPS": "ID", "SIN": "SG", "KUL": "MY", "NRT": "JP"}
+CITY_NAMES = {"JKT": "Jakarta", "DPS": "Denpasar", "SIN": "Singapore", "KUL": "Kuala Lumpur", "NRT": "Tokyo"}
+CITIES = {c: {"country": k, "name": CITY_NAMES[c]} for c, k in COUNTRIES.items()}
 LCC = ["QZ", "AK", "TR", "JT", "QG"]
+
+
+def grouped(*offers, bcfg=None):
+    import baggage
+    import destinations
+    offers = list(offers)
+    destinations.annotate(offers, CITIES)
+    baggage.classify(offers, LCC, COUNTRIES, "ID", True)
+    baggage.annotate_bag_fees(offers, bcfg or {"bag_fee_estimate": 600_000})
+    return offers
+
+
+class CityNameTests(unittest.TestCase):
+    def test_place_label(self):
+        from providers import reference
+        self.assertEqual(reference.place_label("DPS", CITIES), "Denpasar (DPS)")
+        self.assertEqual(reference.place_label("XYZ", CITIES), "XYZ")
+
+    def test_parse_cities(self):
+        from providers import reference
+        rows = [{"code": "DPS", "country_code": "ID", "name": "Denpasar"},
+                {"code": "NRT", "country_code": "JP", "name": None, "name_translations": {"en": "Tokyo"}},
+                {"code": "BAD"}]
+        self.assertEqual(reference.parse_cities(rows), {"DPS": {"country": "ID", "name": "Denpasar"},
+                                                        "NRT": {"country": "JP", "name": "Tokyo"}})
+
+    def test_alert_uses_city_names_and_google_link_uses_names(self):
+        from alerts import format_alert
+        o, = grouped(offer(1_000_000, dest="DPS"))
+        msg = format_alert([{"offer": o, "reasons": ["x"], "vs_usual_pct": None, "usual": None}], {}, CITIES)
+        self.assertIn("Jakarta (JKT) → Denpasar (DPS)", msg)
+        self.assertIn("Flights%20from%20Jakarta%20to%20Denpasar", msg)
+
+
+class HealthTests(unittest.TestCase):
+    def test_warns_once_after_threshold_then_recovers(self):
+        import health
+        h = {}
+        self.assertIsNone(health.update(h, calls=3, fares=0, errors=3, threshold=3))
+        self.assertIsNone(health.update(h, calls=3, fares=0, errors=0, threshold=3))
+        self.assertIn("no fares for 3 runs", health.update(h, calls=3, fares=0, errors=3, threshold=3))
+        self.assertIsNone(health.update(h, calls=3, fares=0, errors=3, threshold=3))   # no repeat
+        self.assertIn("back", health.update(h, calls=3, fares=50, errors=0, threshold=3))
+        self.assertIsNone(health.update(h, calls=3, fares=50, errors=0, threshold=3))
+
+    def test_capped_or_tokenless_runs_do_not_count(self):
+        import health
+        h = {}
+        for _ in range(5):
+            self.assertIsNone(health.update(h, calls=0, fares=0, errors=0, threshold=3))
+        self.assertEqual(h.get("bad_runs", 0), 0)
+
+
+class AlternativeDatesTests(unittest.TestCase):
+    def test_lists_other_dates_within_pct(self):
+        best = offer(1_000_000)
+        others = [offer(1_050_000, dep="2027-05-12", ret="2027-05-18"),
+                  offer(1_090_000, dep="2027-05-20", ret="2027-05-26"),
+                  offer(1_200_000, dep="2027-05-22", ret="2027-05-28"),   # > 10% dearer: excluded
+                  offer(900_000, dest="SIN")]                              # other route: excluded
+        alts = rules.alternatives([best] + others, best, n=3, within_pct=10)
+        self.assertEqual([a.price for a in alts], [1_050_000, 1_090_000])
+
+
+class DestinationFilterTests(unittest.TestCase):
+    def offers(self):
+        return grouped(offer(1, dest="DPS"), offer(2, dest="SIN"), offer(3, dest="NRT"), offer(4, dest="XYZ"))
+
+    def test_no_filters_keeps_all(self):
+        import destinations
+        self.assertEqual(len(destinations.filter_offers(self.offers(), {})), 4)
+
+    def test_include_region(self):
+        import destinations
+        kept = destinations.filter_offers(self.offers(), {"include_regions": ["southeast_asia"]})
+        self.assertEqual(sorted(o.destination for o in kept), ["DPS", "SIN"])
+
+    def test_include_region_plus_country_and_excludes(self):
+        import destinations
+        kept = destinations.filter_offers(self.offers(), {"include_regions": ["southeast_asia"],
+                                                          "include_countries": ["JP"], "exclude_cities": ["SIN"]})
+        self.assertEqual(sorted(o.destination for o in kept), ["DPS", "NRT"])
+        kept = destinations.filter_offers(self.offers(), {"exclude_countries": ["JP"]})
+        self.assertNotIn("NRT", [o.destination for o in kept])
+
+    def test_region_cap_triggers_alert(self):
+        fares = grouped(offer(1_800_000, dest="SIN", airline="SQ"), offer(1_800_000, dest="NRT", airline="GA"))
+        got = rules.evaluate(fares, [], empty_state(), NO_MAX, acfg(), NOW, region_caps={"southeast_asia": 2_000_000})
+        self.assertEqual([a["offer"].destination for a in got], ["SIN"])
+        self.assertIn("southeast asia cap", got[0]["reasons"][0])
+
+
+class BagFeeTests(unittest.TestCase):
+    def test_fee_added_only_to_nobag_fares(self):
+        lcc_intl, fsc = grouped(offer(900_000, dest="SIN", airline="TR"), offer(2_000_000, dest="SIN", airline="SQ"),
+                                bcfg={"bag_fee_estimate": 600_000, "bag_fee_by_airline": {"TR": 700_000}})
+        self.assertEqual(lcc_intl.extra["bag_fee"], 700_000)
+        self.assertNotIn("bag_fee", fsc.extra)
+        import baggage
+        self.assertIn("With bag ≈ 1,600,000", baggage.bag_note(lcc_intl))
+
+    def test_domestic_lcc_gets_no_fee(self):
+        o, = grouped(offer(900_000, dest="DPS", airline="QZ"))
+        self.assertNotIn("bag_fee", o.extra)
+
+
+class DigestTests(unittest.TestCase):
+    def test_due_on_weekday_once_per_week(self):
+        import digest
+        sunday = datetime(2026, 12, 6, 7, 0, tzinfo=timezone.utc)
+        st = {}
+        self.assertFalse(digest.is_due({"weekday": "sunday"}, st, NOW))        # Thursday
+        self.assertTrue(digest.is_due({"weekday": "sunday"}, st, sunday))
+        digest.mark_sent(st, sunday)
+        self.assertFalse(digest.is_due({"weekday": "sunday"}, st, sunday + timedelta(hours=12)))
+        self.assertTrue(digest.is_due({"weekday": "sunday"}, st, sunday + timedelta(days=7)))
+        self.assertFalse(digest.is_due({"enabled": False}, {}, sunday))
+
+    def test_build_lists_both_groups_and_discounts(self):
+        import digest
+        fares = grouped(offer(1_000_000, dest="DPS", airline="GA"), offer(900_000, dest="SIN", airline="TR"))
+        route_best = rules.cheapest_per_route(fares)
+        h = history(30, days=20, price=2_000_000, route="JKT-DPS")
+        text, chart_routes = digest.build(route_best, h, NOW, CITIES, {"GA": "Garuda Indonesia"}, acfg())
+        self.assertIn("Denpasar (DPS)", text)
+        self.assertIn("Garuda Indonesia (GA)", text)
+        self.assertIn("NOT included", text)
+        self.assertIn("≈1,500,000 with bag", text)
+        self.assertIn("Furthest below usual", text)
+        self.assertEqual(sorted(chart_routes), ["JKT-DPS", "JKT-SIN (LCC)"])
+
+    def test_chart_png(self):
+        import charts
+        h = history(30, days=20, price=2_000_000, route="JKT-DPS")
+        png = charts.price_chart(h, ["JKT-DPS"], {"JKT-DPS": "Denpasar (DPS)"}, NOW)
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertIsNone(charts.price_chart([], ["JKT-DPS"], {}, NOW))
 
 
 class BaggageTests(unittest.TestCase):
@@ -322,7 +461,7 @@ class BaggageTests(unittest.TestCase):
 class RunTests(unittest.TestCase):
     def setUp(self):
         for target, value in ((main, ("utcnow", NOW)),                       # window = Apr 3 .. Jun 3 2027
-                              (main.reference, ("load_city_countries", COUNTRIES))):
+                              (main.reference, ("load_cities", CITIES))):
             p = mock.patch.object(target, value[0], return_value=value[1])
             p.start()
             self.addCleanup(p.stop)

@@ -26,6 +26,25 @@ Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, priced 
 
 Each group is tracked separately per destination (e.g. `JKT-SIN` vs `JKT-SIN (LCC)`), with its own usual price, dedupe, and up to 5 alerts per message. That way a cheap Scoot fare never hides a deal on Singapore Airlines, and vice versa. Country data for "domestic" comes from Travelpayouts' free `cities.json`, cached monthly in `state/cities.json`.
 
+### What's in each alert
+- **City names:** "Jakarta (JKT) → Denpasar (DPS)", from Travelpayouts' free city list.
+- **Airline and stops**, plus a baggage note. LCC no-bag fares show an **estimated total with a bag**, e.g. "With bag ≈ 1,500,000 IDR (est. +600,000)". The estimate is per round trip and comes from `baggage.bag_fee_estimate` / `bag_fee_by_airline`. These are rough guesses, so set them to what you see when booking.
+- **Other cheap dates:** up to 3 other date pairs for the same destination within 10% of the alerted price (`alerts.alternative_dates`, `alternative_within_pct`).
+
+### Destination filters
+"Anywhere" can be narrowed in `config.yaml` → `destinations`. Keep only some `include_regions` (southeast_asia, east_asia, south_asia, oceania, middle_east, europe, americas, africa) and/or `include_countries`, or drop `exclude_countries` / `exclude_cities`. `region_max_price` adds an alert whenever a fare in that region is under your cap, e.g. `{southeast_asia: 2000000}`, which also works before the 2-week learning period ends.
+
+### Weekly digest
+Every **Sunday** (the first run that day: 07:00 UTC = 14:00 WIB) you get:
+- the 10 cheapest destinations in each baggage group, with dates, airline and how they compare to usual
+- the destinations furthest below their usual price
+- a **price chart** image of the daily cheapest fare over the last 60 days for the top destinations
+
+To send one now, go to **Actions → Check flight prices → Run workflow** and tick **Send the weekly digest now**. The day and size are set in `digest`.
+
+### Broken-source warning
+If the price source returns nothing for **3 runs in a row** (errors or 0 fares), you get one 🚨 Telegram warning, then a ✅ message when it recovers. This tells "no deals" apart from "broken". Runs skipped because of the call cap don't count. The threshold is `health_alert_after_runs`.
+
 Alerts show the **airline name** (e.g. "AirAsia Indonesia (QZ)") and the number of stops. Names come from Travelpayouts' free airline list, fetched at most once a month and cached in `state/airlines.json`. The airline shown is the carrier of the first flight.
 
 ### Alert rules
@@ -68,6 +87,7 @@ python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activa
 pip install -r requirements.txt
 cp .env.example .env                              # fill in tokens; .env is gitignored
 python main.py --dry-run                          # fetch read-only, print alerts, write nothing
+python main.py --dry-run --digest                 # also print this week's digest
 python -m unittest discover -s tests -v
 ```
 
