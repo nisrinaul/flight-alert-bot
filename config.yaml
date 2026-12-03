@@ -6,10 +6,13 @@ enabled: true
 currency: idr          # Travelpayouts currency code
 market: id             # Travelpayouts market (Indonesia)
 
-# Search window for departures. Covers ~Feb 15 to Mar 15 2027, +/- 2 weeks.
+# Departure window, recomputed from today's date on every run.
+# Flights must leave at least min_months_ahead from the day of the check.
 window:
-  start: "2027-02-01"
-  end: "2027-03-29"
+  min_months_ahead: 4       # e.g. checked Dec 3 2026 -> earliest departure Apr 3 2027
+  max_months_ahead: 6       # ...latest departure Jun 3 2027
+  # start: "2027-04-01"     # optional fixed bounds that narrow the rolling window
+  # end: "2027-06-30"
 
 # One entry per route. Leave destination empty ("") for "anywhere":
 # each destination found is then tracked as its own route (JKT-DPS, JKT-SIN, ...).
@@ -39,7 +42,7 @@ budget_warning_pct: 80      # one Telegram warning when a provider hits this % o
 providers:
   travelpayouts:
     enabled: true
-    monthly_call_cap: 2000  # self-imposed; 2 runs/day x 1 route x 2 months = ~120/month
+    monthly_call_cap: 2000  # self-imposed; 2 runs/day x 1 route x 3 months = ~180/month
   serpapi:
     enabled: false          # OFF by default. Only confirms top candidates.
     monthly_call_cap: 200   # 80% of the 250/month free plan

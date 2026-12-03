@@ -16,7 +16,11 @@ Each run (2×/day, from GitHub Actions cron):
 8. Commits `state/` back to the repo.
 
 ### Current setup
-Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, departing Feb 1 to Mar 29 2027, priced in **IDR**. Each destination the API returns (JKT-DPS, JKT-SIN, JKT-NRT, ...) is tracked as its own route with its own "usual" price.
+Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, priced in **IDR**. Each destination the API returns (JKT-DPS, JKT-SIN, JKT-NRT, ...) is tracked as its own route with its own "usual" price.
+
+**Departure window is rolling:** every run only considers flights departing **at least 4 months** and at most 6 months after the day of that check. For example, a check on Dec 3 2026 covers departures from Apr 3 to Jun 3 2027. Change this with `window.min_months_ahead` / `max_months_ahead`.
+
+Alerts show the **airline name** (e.g. "AirAsia Indonesia (QZ)") and the number of stops. Names come from Travelpayouts' free airline list, fetched at most once a month and cached in `state/airlines.json`. The airline shown is the carrier of the first flight.
 
 ### Alert rules
 History stores **one row per destination per run**: that run's cheapest fare. Each run, only the cheapest fare per destination is judged.
@@ -36,7 +40,7 @@ History stores **one row per destination per run**: that run's cheapest fare. Ea
 **Caveats:** the Travelpayouts support pages blocked automated fetching (HTTP 403), so the endpoint details above come from search excerpts of those pages. Before you rely on them, open the two links in a browser and confirm three things: (a) the `prices_for_dates` params (`departure_at` as `YYYY-MM`, `one_way`, `currency`, `market`, `limit`), (b) whether the `link` field is still returned, and (c) any terms about personal or non-affiliate use. Travelpayouts is an affiliate program, so personal-only use may be against its terms. Check before relying on it long-term.
 
 ### Expected usage
-- Travelpayouts: routes × months × 2 runs/day × 30 days. "Anywhere from JKT" counts as 1 route (one call per month returns up to 1,000 fares to all destinations), so that is **~120 calls/month** (cap: 2,000).
+- Travelpayouts: routes × months × 2 runs/day × 30 days. "Anywhere from JKT" counts as 1 route (one call per month returns up to 1,000 fares to all destinations), and the 4–6 month window spans 3 calendar months, so that is **~180 calls/month** (cap: 2,000).
 - GitHub Actions: about 30–60 s per run × 60 runs, which is **≤ 60 min/month**. That fits easily in a private repo's free allowance, so **a private repo is fine**. A public repo also works, since no secrets live in code and price history is harmless.
 - SerpApi (if enabled): ≤ 2 calls per run, and only on runs that produced an alert. Hard cap: 200/month.
 
@@ -81,6 +85,7 @@ python -m unittest discover -s tests -v
 Never add a payment card to Travelpayouts, SerpApi, or GitHub. Without one, nothing can bill you: at worst a provider refuses calls past its quota.
 
 ## Notes and risks
+- Fares 4+ months out are searched less often, so the Travelpayouts cache may have fewer of them than for near-term dates.
 - Travelpayouts fares are a **cache** of recent user searches. Treat an alert as "worth checking", then confirm the price on the booking site. Fares can vanish fast.
 - If your route returns few or no fares (check `state/history.csv` after a few runs), coverage is thin. The fallback is enabling SerpApi within its 250/month free quota. With 1 route, 2 runs/day, and checks only on alert runs, that stays well under the cap.
 - "Skip dates already in alert state" saves no API calls here, because calls are already per month and not per date. Dedupe handles the repeat-alert side.

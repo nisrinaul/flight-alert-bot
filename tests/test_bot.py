@@ -24,8 +24,9 @@ def acfg(**kw):
     return {**BASE_ACFG, **kw}
 
 
-def offer(price, dest="DPS", dep="2027-02-20", ret="2027-02-26"):
-    return Offer(f"JKT-{dest}", "JKT", dest, dep, ret, float(price), "IDR", "travelpayouts")
+def offer(price, dest="DPS", dep="2027-05-10", ret="2027-05-16", airline="GA", transfers=0):
+    return Offer(f"JKT-{dest}", "JKT", dest, dep, ret, float(price), "IDR", "travelpayouts",
+                 extra={"airline": airline, "transfers": transfers})
 
 
 def empty_state():
@@ -212,7 +213,73 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(serpapi.lowest_price(data), 480)
 
 
+class WindowTests(unittest.TestCase):
+    def test_add_months_clamps(self):
+        from datetime import date
+        self.assertEqual(main.add_months(date(2026, 12, 3), 4), date(2027, 4, 3))
+        self.assertEqual(main.add_months(date(2026, 10, 31), 4), date(2027, 2, 28))
+
+    def test_rolling_window_at_least_4_months_ahead(self):
+        from datetime import date
+        start, end = main.departure_window({"min_months_ahead": 4, "max_months_ahead": 6}, date(2026, 12, 3))
+        self.assertEqual((start, end), (date(2027, 4, 3), date(2027, 6, 3)))
+        self.assertEqual(travelpayouts.months_in_window(start, end), ["2027-04", "2027-05", "2027-06"])
+
+    def test_fixed_bounds_narrow_window(self):
+        from datetime import date
+        start, end = main.departure_window({"min_months_ahead": 4, "max_months_ahead": 6, "start": "2027-01-01",
+                                            "end": "2027-05-15"}, date(2026, 12, 3))
+        self.assertEqual((start, end), (date(2027, 4, 3), date(2027, 5, 15)))
+
+
+class AirlineTests(unittest.TestCase):
+    def test_parse_airlines(self):
+        rows = [{"code": "GA", "name": "Garuda Indonesia"},
+                {"code": "QZ", "name": None, "name_translations": {"en": "AirAsia Indonesia"}},
+                {"code": None, "name": "Broken"}]
+        from providers import reference
+        self.assertEqual(reference.parse_airlines(rows), {"GA": "Garuda Indonesia", "QZ": "AirAsia Indonesia"})
+
+    def test_alert_message_shows_airline_and_stops(self):
+        from alerts import format_alert
+        a = {"offer": offer(1_200_000, airline="QZ", transfers=1), "reasons": ["33% below usual (1,800,000)"],
+             "vs_usual_pct": -33.0, "usual": 1_800_000}
+        msg = format_alert([a], {"QZ": "AirAsia Indonesia"})
+        self.assertIn("AirAsia Indonesia (QZ)", msg)
+        self.assertIn("1 stop", msg)
+        # Unknown code falls back to the bare code
+        self.assertIn("XX", format_alert([{**a, "offer": offer(1, airline="XX")}], {}))
+
+    def test_cached_airlines_used_without_refetch(self):
+        from providers import reference
+        tmp = tempfile.mkdtemp()
+        with mock.patch.object(reference, "get_json", return_value=[{"code": "GA", "name": "Garuda Indonesia"}]) as gj:
+            reference.load_airline_names(tmp, "2026-12")
+            names = reference.load_airline_names(tmp, "2026-12")
+        self.assertEqual(gj.call_count, 1)
+        self.assertEqual(names["GA"], "Garuda Indonesia")
+
+
 class RunTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(main, "utcnow", return_value=NOW)   # window = Apr 3 .. Jun 3 2027
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_fares_under_4_months_out_are_dropped(self):
+        tmp = tempfile.mkdtemp()
+        env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+        fares = [offer(500_000, dep="2027-03-20", ret="2027-03-26"),    # < 4 months ahead: excluded
+                 offer(1_000_000, dep="2027-04-03", ret="2027-04-09")]  # exactly 4 months: kept
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=fares) as fm, \
+             mock.patch("alerts.requests.post") as post:
+            post.return_value.ok = True
+            main.main(["--state-dir", tmp])
+        self.assertEqual([c[0][1] for c in fm.call_args_list], ["2027-04", "2027-05", "2027-06"])
+        rows = read_history(os.path.join(tmp, "history.csv"))
+        self.assertEqual([(r["depart_date"], r["price"]) for r in rows], [("2027-04-03", 1_000_000.0)])
+
     def test_dry_run_sends_nothing_and_writes_nothing(self):
         tmp = tempfile.mkdtemp()
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
@@ -229,7 +296,7 @@ class RunTests(unittest.TestCase):
     def test_normal_run_writes_one_row_per_route(self):
         tmp = tempfile.mkdtemp()
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
-        fares = [offer(1_000_000), offer(1_100_000, dep="2027-02-21", ret="2027-02-27"), offer(3_000_000, dest="NRT")]
+        fares = [offer(1_000_000), offer(1_100_000, dep="2027-05-11", ret="2027-05-17"), offer(3_000_000, dest="NRT")]
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(travelpayouts, "fetch_month", return_value=fares), \
              mock.patch("alerts.requests.post") as post:

@@ -17,7 +17,7 @@ import yaml
 
 import rules
 from alerts import Telegram, format_alert
-from providers import ProviderError, serpapi, travelpayouts
+from providers import ProviderError, reference, serpapi, travelpayouts
 from state import Budget, load_alert_state, read_history, save_alert_state, write_history
 
 log = logging.getLogger("flightbot")
@@ -74,6 +74,33 @@ def fetch_all(routes, months, budget: Budget, fetch_fn, provider: str = travelpa
     return offers, skipped, errors
 
 
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def add_months(d: date, months: int) -> date:
+    """Same day N calendar months later, clamped to month end (Oct 31 + 4 -> Feb 28)."""
+    import calendar
+
+    y, m = divmod(d.month - 1 + months, 12)
+    y, m = d.year + y, m + 1
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def departure_window(wcfg: dict, today: date) -> tuple[date, date]:
+    """Rolling window [today + min_months_ahead, today + max_months_ahead], recomputed every run.
+
+    Optional fixed `start` / `end` dates narrow it further.
+    """
+    start = add_months(today, int(wcfg.get("min_months_ahead", 0)))
+    end = add_months(today, int(wcfg.get("max_months_ahead", 12)))
+    if wcfg.get("start"):
+        start = max(start, date.fromisoformat(str(wcfg["start"])))
+    if wcfg.get("end"):
+        end = min(end, date.fromisoformat(str(wcfg["end"])))
+    return start, end
+
+
 def in_window(o, start: date, end: date) -> bool:
     return start <= date.fromisoformat(o.depart_date) <= end
 
@@ -88,8 +115,8 @@ def run(args) -> int:
     usage_path = os.path.join(state_dir, "usage.json")
     alerts_path = os.path.join(state_dir, "alerts.json")
 
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    tg = Telegram(os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"), dry_run=args.dry_run)
+    now = utcnow()
+    tg =Telegram(os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"), dry_run=args.dry_run)
 
     if args.test_message:
         tg.send(f"✅ Flight alert bot test message ({now:%Y-%m-%d %H:%M} UTC). Telegram works.")
@@ -103,8 +130,11 @@ def run(args) -> int:
     budget = Budget(usage_path, caps, cfg.get("budget_warning_pct", 80), now)
 
     routes = cfg.get("routes") or []
-    start = date.fromisoformat(str(cfg["window"]["start"]))
-    end = date.fromisoformat(str(cfg["window"]["end"]))
+    start, end = departure_window(cfg.get("window") or {}, now.date())
+    if start > end:
+        log.warning("departure window is empty (%s > %s); check window settings in config.yaml", start, end)
+        return 0
+    log.info("departure window: %s to %s", start, end)
     months = travelpayouts.months_in_window(start, end)
     currency = cfg.get("currency", "usd")
 
@@ -151,7 +181,8 @@ def run(args) -> int:
 
     # 4. Send alerts
     if found:
-        if tg.send(format_alert(found)) and not args.dry_run:
+        airlines = reference.load_airline_names(state_dir, now.strftime("%Y-%m"), write=not args.dry_run)
+        if tg.send(format_alert(found, airlines)) and not args.dry_run:
             rules.record_sent(alert_state, found, now)
     else:
         log.info("no alerts this run")

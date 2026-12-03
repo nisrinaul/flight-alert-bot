@@ -51,7 +51,16 @@ def aviasales_link(o) -> str:
     return f"https://www.aviasales.com/search/{o.origin}{d}{o.destination}{r}1"
 
 
-def format_alert(alerts: list[dict]) -> str:
+def stops_label(n) -> str:
+    if n is None:
+        return ""
+    return "direct" if n == 0 else f"{n} stop" + ("s" if n > 1 else "")
+
+
+def format_alert(alerts: list[dict], airline_names: dict | None = None) -> str:
+    from providers.reference import airline_label
+
+    names = airline_names or {}
     lines = ["✈️ <b>Low fare alert</b>"]
     for a in alerts:
         o = a["offer"]
@@ -61,6 +70,9 @@ def format_alert(alerts: list[dict]) -> str:
         lines.append("")
         lines.append(f"<b>{html.escape(o.route)}</b>  {html.escape(dates)}")
         lines.append(f"💰 <b>{o.price:,.0f} {html.escape(o.currency)}</b> ({vs_txt})")
+        airline = airline_label(o.extra.get("airline", ""), names)
+        stops = stops_label(o.extra.get("transfers"))
+        lines.append(f"🛫 {html.escape(airline)}" + (f" · {stops}" if stops else ""))
         lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
         if a.get("live_price") is not None:
             lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
