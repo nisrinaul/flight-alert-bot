@@ -213,6 +213,18 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(serpapi.lowest_price(data), 480)
 
 
+class RouteListTests(unittest.TestCase):
+    def test_destination_list_expands(self):
+        routes = main.expand_routes([ANY, {**ANY, "destination": ["sel", "TYO"], "max_price": 5}])
+        self.assertEqual([main.route_name(r) for r in routes], ["JKT-*", "JKT-SEL", "JKT-TYO"])
+        self.assertEqual(routes[2]["max_price"], 5)
+
+    def test_shipped_config_is_within_call_cap(self):
+        cfg = main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml"), encoding="utf-8"))
+        per_month = len(main.expand_routes(cfg["routes"])) * 3 * 2 * 31   # 3 months, 2 runs/day
+        self.assertLessEqual(per_month, cfg["providers"]["travelpayouts"]["monthly_call_cap"])
+
+
 class WindowTests(unittest.TestCase):
     def test_add_months_clamps(self):
         from datetime import date
@@ -476,7 +488,9 @@ class RunTests(unittest.TestCase):
              mock.patch("alerts.requests.post") as post:
             post.return_value.ok = True
             main.main(["--state-dir", tmp])
-        self.assertEqual([c[0][1] for c in fm.call_args_list], ["2027-04", "2027-05", "2027-06"])
+        self.assertEqual(sorted({c[0][1] for c in fm.call_args_list}), ["2027-04", "2027-05", "2027-06"])
+        n_routes = len(main.expand_routes(main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml")))["routes"]))
+        self.assertEqual(len(fm.call_args_list), n_routes * 3)   # one call per route per month
         rows = read_history(os.path.join(tmp, "history.csv"))
         self.assertEqual([(r["depart_date"], r["price"]) for r in rows], [("2027-04-03", 1_000_000.0)])
 

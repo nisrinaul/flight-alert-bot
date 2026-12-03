@@ -46,6 +46,18 @@ def route_name(r: dict) -> str:
     return f"{r['origin']}-{r.get('destination') or '*'}"
 
 
+def expand_routes(routes: list[dict]) -> list[dict]:
+    """A route whose destination is a list becomes one route per destination code."""
+    out = []
+    for r in routes:
+        dest = r.get("destination")
+        if isinstance(dest, (list, tuple)):
+            out += [{**r, "destination": str(d).upper()} for d in dest if d]
+        else:
+            out.append(r)
+    return out
+
+
 def routes_lookup(routes: list[dict]) -> dict:
     """Map fixed routes by name and 'anywhere' routes by origin, for rules.evaluate."""
     return {(route_name(r) if r.get("destination") else r["origin"]): r for r in routes}
@@ -142,7 +154,7 @@ def run(args) -> int:
     caps = {name: int(p.get("monthly_call_cap", 0)) for name, p in pcfg.items()}
     budget = Budget(usage_path, caps, cfg.get("budget_warning_pct", 80), now)
 
-    routes = cfg.get("routes") or []
+    routes = expand_routes(cfg.get("routes") or [])
     start, end = departure_window(cfg.get("window") or {}, now.date())
     if start > end:
         log.warning("departure window is empty (%s > %s); check window settings in config.yaml", start, end)

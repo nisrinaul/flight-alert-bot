@@ -24,6 +24,43 @@ routes:
     max_price: null          # e.g. 3000000 to also alert on any fare under Rp3jt
     direct_only: false
 
+  # Fixed destinations, searched on every run (one call per city per month).
+  # "Anywhere" alone only sees routes other people searched recently, which is thin
+  # 4+ months out; a named destination returns far more dates and airlines.
+  - origin: "JKT"
+    destination:
+      # South Korea
+      - SEL   # Seoul (ICN + GMP)
+      - PUS   # Busan
+      - CJU   # Jeju
+      # Japan
+      - TYO   # Tokyo (NRT + HND)
+      - OSA   # Osaka (KIX + ITM)
+      - FUK   # Fukuoka
+      - SPK   # Sapporo
+      - NGO   # Nagoya
+      - OKA   # Okinawa
+      # Kazakhstan
+      - ALA   # Almaty
+      - NQZ   # Astana
+      # China
+      - BJS   # Beijing (PEK + PKX)
+      - SHA   # Shanghai (PVG + SHA)
+      - CAN   # Guangzhou
+      - SZX   # Shenzhen
+      - CTU   # Chengdu
+      - KMG   # Kunming
+      # Uzbekistan
+      - TAS   # Tashkent
+      - SKD   # Samarkand
+      # Morocco
+      - CMN   # Casablanca
+      - RAK   # Marrakech
+    trip: round_trip
+    trip_length_days: [5, 8]
+    max_price: null
+    direct_only: false
+
 # Fares are split into two groups, each with its own "usual" price and alerts:
 #   1. "LCC (no bag)": low-cost airlines below on INTERNATIONAL routes (checked bag usually extra)
 #   2. "bag included": everything else, incl. LCCs on domestic Indonesian routes (bag usually included)
@@ -93,7 +130,9 @@ budget_warning_pct: 80      # one Telegram warning when a provider hits this % o
 providers:
   travelpayouts:
     enabled: true
-    monthly_call_cap: 2000  # self-imposed; 2 runs/day x 1 route x 3 months = ~180/month
+    # Self-imposed safety cap (Travelpayouts is free; its documented limit is 600 calls/minute).
+    # 22 routes (anywhere + 21 cities) x 3 months x 2 runs/day x 30 days = ~3,960/month.
+    monthly_call_cap: 5000
   serpapi:
     enabled: false          # OFF by default. Only confirms top candidates.
     monthly_call_cap: 200   # 80% of the 250/month free plan
