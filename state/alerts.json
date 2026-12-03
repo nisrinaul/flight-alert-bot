@@ -1,4 +1,9 @@
 {
+  "health": {
+    "bad_runs": 0,
+    "last_error": "",
+    "warned": false
+  },
   "last_best": {
     "JKT-BIK": 10979386.0,
     "JKT-BKK": 4052441.0,
@@ -7,7 +12,7 @@
     "JKT-DTB": 3701067.0,
     "JKT-HKT": 3955206.0,
     "JKT-KUL": 3258626.0,
-    "JKT-LOP": 3440552.0,
+    "JKT-LOP": 3438021.0,
     "JKT-MCT": 10178044.0,
     "JKT-MOW": 12136806.0,
     "JKT-NHA": 4780397.0,
@@ -16,5 +21,6 @@
     "JKT-SYD": 8729277.0,
     "JKT-TAS": 14506808.0
   },
+  "last_digest": "2026-W49",
   "sent": {}
 }
