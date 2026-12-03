@@ -56,8 +56,8 @@ def format_alert(alerts: list[dict]) -> str:
     for a in alerts:
         o = a["offer"]
         dates = o.depart_date + (f" → {o.return_date}" if o.return_date else " (one-way)")
-        vs = a.get("vs_avg_pct")
-        vs_txt = f"{vs:+.0f}% vs 30-day avg" if vs is not None else "no 30-day avg yet"
+        vs = a.get("vs_usual_pct")
+        vs_txt = (f"{vs:+.0f}% vs usual {a['usual']:,.0f}" if vs is not None else "no usual price yet")
         lines.append("")
         lines.append(f"<b>{html.escape(o.route)}</b>  {html.escape(dates)}")
         lines.append(f"💰 <b>{o.price:,.0f} {html.escape(o.currency)}</b> ({vs_txt})")

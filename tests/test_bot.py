@@ -13,24 +13,34 @@ from providers import Offer, ProviderError, serpapi, travelpayouts  # noqa: E402
 from state import Budget, read_history  # noqa: E402
 
 NOW = datetime(2026, 12, 3, 7, 0, tzinfo=timezone.utc)
-ACFG = {"percentile": 10, "min_history_days": 14, "min_history_points": 20, "drop_pct": 15,
-        "dedupe_days": 7, "redrop_pct": 5, "max_alerts_per_run": 5}
-ROUTE = {"origin": "CGK", "destination": "NRT", "trip": "round_trip", "trip_length_days": [7, 14], "max_price": 450}
-ROUTES_CFG = {"CGK-NRT": ROUTE}
+BASE_ACFG = {"below_usual_pct": 30, "usual_window_days": 60, "min_history_days": 14, "min_history_points": 20,
+             "percentile": None, "drop_pct": None, "dedupe_days": 7, "redrop_pct": 5, "max_alerts_per_run": 5}
+ANY = {"origin": "JKT", "destination": "", "trip": "round_trip", "trip_length_days": [5, 8], "max_price": None}
+WITH_MAX = {"JKT": {**ANY, "max_price": 1_500_000}}   # max-price rule on, for dedupe tests
+NO_MAX = {"JKT": ANY}
 
 
-def offer(price, dep="2027-02-20", ret="2027-03-01"):
-    return Offer("CGK-NRT", "CGK", "NRT", dep, ret, float(price), "USD", "travelpayouts")
+def acfg(**kw):
+    return {**BASE_ACFG, **kw}
+
+
+def offer(price, dest="DPS", dep="2027-02-20", ret="2027-02-26"):
+    return Offer(f"JKT-{dest}", "JKT", dest, dep, ret, float(price), "IDR", "travelpayouts")
 
 
 def empty_state():
     return {"sent": {}, "last_best": {}}
 
 
+def history(n, days, price=2_000_000, route="JKT-DPS"):
+    """n runs spread evenly over the last `days` days, prices around `price`."""
+    return [{"timestamp": (NOW - timedelta(days=days) + timedelta(days=days * i / n)).isoformat(),
+             "route": route, "price": float(price + 1000 * (i % 5))} for i in range(n)]
+
+
 class BudgetTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.path = os.path.join(self.tmp, "usage.json")
+        self.path = os.path.join(tempfile.mkdtemp(), "usage.json")
 
     def test_cap_skips_provider(self):
         budget = Budget(self.path, {"travelpayouts": 3}, now=NOW)
@@ -38,9 +48,9 @@ class BudgetTests(unittest.TestCase):
 
         def fake_fetch(r, m):
             calls.append(m)
-            return [offer(500, dep=f"{m}-20", ret=f"{m}-28")]
+            return [offer(1_000_000, dep=f"{m}-20", ret=f"{m}-26")]
 
-        routes = [ROUTE, {**ROUTE, "destination": "HND"}]
+        routes = [ANY, {**ANY, "origin": "SUB"}]
         months = ["2027-02", "2027-03"]
         offers, skipped, errors = main.fetch_all(routes, months, budget, fake_fetch)
         self.assertEqual(len(calls), 3)          # 4 wanted, cap 3
@@ -72,7 +82,7 @@ class BudgetTests(unittest.TestCase):
             n["calls"] += 1
             raise ProviderError("HTTP 500")
 
-        offers, skipped, errors = main.fetch_all([ROUTE], ["2027-02"], budget, boom)
+        offers, skipped, errors = main.fetch_all([ANY], ["2027-02"], budget, boom)
         self.assertEqual((n["calls"], errors, offers), (1, 1, []))
         self.assertEqual(budget.used("travelpayouts"), 1)
 
@@ -89,66 +99,107 @@ class BudgetTests(unittest.TestCase):
 class DedupeTests(unittest.TestCase):
     def test_repeated_identical_price_alerts_once(self):
         st = empty_state()
-        first = rules.evaluate([offer(400)], [], st, ROUTES_CFG, ACFG, NOW)
+        first = rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW)
         self.assertEqual(len(first), 1)
         rules.record_sent(st, first, NOW)
         for hours in (12, 24, 72, 160):
-            again = rules.evaluate([offer(400)], [], st, ROUTES_CFG, ACFG, NOW + timedelta(hours=hours))
+            again = rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW + timedelta(hours=hours))
             self.assertEqual(again, [], f"re-alerted after {hours}h")
+
+    def test_same_price_on_other_dates_is_still_duplicate(self):
+        st = empty_state()
+        rules.record_sent(st, rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW), NOW)
+        moved = offer(1_400_000, dep="2027-03-02", ret="2027-03-08")
+        self.assertEqual(rules.evaluate([moved], [], st, WITH_MAX, acfg(), NOW + timedelta(days=1)), [])
 
     def test_small_drop_suppressed_big_drop_alerts(self):
         st = empty_state()
-        rules.record_sent(st, rules.evaluate([offer(400)], [], st, ROUTES_CFG, ACFG, NOW), NOW)
+        rules.record_sent(st, rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW), NOW)
         later = NOW + timedelta(days=1)
-        self.assertEqual(rules.evaluate([offer(385)], [], st, ROUTES_CFG, ACFG, later), [])   # -3.75%
-        self.assertEqual(len(rules.evaluate([offer(379)], [], st, ROUTES_CFG, ACFG, later)), 1)  # -5.25%
+        self.assertEqual(rules.evaluate([offer(1_350_000)], [], st, WITH_MAX, acfg(), later), [])     # -3.6%
+        self.assertEqual(len(rules.evaluate([offer(1_320_000)], [], st, WITH_MAX, acfg(), later)), 1)  # -5.7%
 
     def test_realerts_after_window(self):
         st = empty_state()
-        rules.record_sent(st, rules.evaluate([offer(400)], [], st, ROUTES_CFG, ACFG, NOW), NOW)
-        self.assertEqual(len(rules.evaluate([offer(400)], [], st, ROUTES_CFG, ACFG, NOW + timedelta(days=8))), 1)
+        rules.record_sent(st, rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW), NOW)
+        self.assertEqual(len(rules.evaluate([offer(1_400_000)], [], st, WITH_MAX, acfg(), NOW + timedelta(days=8))), 1)
 
 
-class RuleTests(unittest.TestCase):
-    def history(self, n, days, price=600):
-        return [{"timestamp": (NOW - timedelta(days=days) + timedelta(days=days * i / n)).isoformat(),
-                 "route": "CGK-NRT", "price": float(price + i)} for i in range(n)]
+class BelowUsualTests(unittest.TestCase):
+    def test_no_alert_without_enough_history(self):
+        short = history(30, days=5)
+        self.assertEqual(rules.evaluate([offer(1_000_000)], short, empty_state(), NO_MAX, acfg(), NOW), [])
 
-    def test_above_max_no_history_no_alert(self):
-        self.assertEqual(rules.evaluate([offer(600)], [], empty_state(), ROUTES_CFG, ACFG, NOW), [])
-
-    def test_percentile_needs_enough_history(self):
-        short = self.history(30, days=5)
-        self.assertEqual(rules.evaluate([offer(590)], short, empty_state(), ROUTES_CFG, ACFG, NOW), [])
-        long = self.history(30, days=20)
-        got = rules.evaluate([offer(590)], long, empty_state(), ROUTES_CFG, ACFG, NOW)
+    def test_alerts_at_30_pct_below_usual(self):
+        h = history(30, days=20)   # usual ~2,002,000
+        self.assertEqual(rules.evaluate([offer(1_500_000)], h, empty_state(), NO_MAX, acfg(), NOW), [])  # -25%
+        got = rules.evaluate([offer(1_350_000)], h, empty_state(), NO_MAX, acfg(), NOW)                   # -33%
         self.assertEqual(len(got), 1)
-        self.assertIn("percentile", got[0]["reasons"][0])
-        self.assertLess(got[0]["vs_avg_pct"], 0)
+        self.assertIn("below usual", got[0]["reasons"][0])
+        self.assertLess(got[0]["vs_usual_pct"], -30)
 
+    def test_each_destination_has_its_own_usual(self):
+        h = history(30, days=20, price=2_000_000, route="JKT-DPS") + \
+            history(30, days=20, price=6_000_000, route="JKT-NRT")
+        # 3.9M is far below NRT's usual but far above DPS's usual
+        got = rules.evaluate([offer(3_900_000, dest="NRT"), offer(1_900_000, dest="DPS")], h,
+                             empty_state(), NO_MAX, acfg(), NOW)
+        self.assertEqual([a["offer"].route for a in got], ["JKT-NRT"])
+
+    def test_only_cheapest_fare_per_route_is_considered(self):
+        h = history(30, days=20)
+        offers = [offer(1_200_000), offer(1_300_000, dep="2027-03-01", ret="2027-03-07")]
+        got = rules.evaluate(offers, h, empty_state(), NO_MAX, acfg(), NOW)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["offer"].price, 1_200_000)
+
+    def test_old_history_outside_window_ignored(self):
+        old = [{**r, "timestamp": (NOW - timedelta(days=100)).isoformat()} for r in history(30, days=20)]
+        self.assertEqual(rules.evaluate([offer(1_000_000)], old, empty_state(), NO_MAX, acfg(), NOW), [])
+
+
+class OptionalRuleTests(unittest.TestCase):
     def test_drop_vs_previous_run(self):
         st = empty_state()
-        st["last_best"]["CGK-NRT"] = 700.0
-        self.assertEqual(rules.evaluate([offer(650)], [], st, ROUTES_CFG, ACFG, NOW), [])  # -7%
-        got = rules.evaluate([offer(590)], [], st, ROUTES_CFG, ACFG, NOW)                   # -16%
+        st["last_best"]["JKT-DPS"] = 2_000_000.0
+        cfg = acfg(drop_pct=15)
+        self.assertEqual(rules.evaluate([offer(1_900_000)], [], st, NO_MAX, cfg, NOW), [])  # -5%
+        got = rules.evaluate([offer(1_650_000)], [], st, NO_MAX, cfg, NOW)                  # -17.5%
         self.assertEqual(len(got), 1)
         self.assertIn("dropped", got[0]["reasons"][0])
+
+    def test_disabled_rules_do_nothing(self):
+        st = empty_state()
+        st["last_best"]["JKT-DPS"] = 2_000_000.0
+        self.assertEqual(rules.evaluate([offer(500_000)], [], st, NO_MAX, acfg(), NOW), [])
 
     def test_percentile_math(self):
         self.assertAlmostEqual(rules.percentile(list(range(1, 11)), 10), 1.9)
 
 
 class ParseTests(unittest.TestCase):
-    def test_travelpayouts_parse_filters_trip_length(self):
-        data = {"success": True, "currency": "usd", "data": [
-            {"departure_at": "2027-02-20T10:00:00+07:00", "return_at": "2027-03-01T10:00:00+09:00",
-             "price": 410, "link": "/search/CGK2002NRT01031?t=x"},
-            {"departure_at": "2027-02-20T10:00:00+07:00", "return_at": "2027-02-22T10:00:00+09:00", "price": 300},
+    def test_anywhere_parse_uses_row_destination_and_filters_trip_length(self):
+        data = {"success": True, "currency": "idr", "data": [
+            {"destination": "DPS", "departure_at": "2027-02-20T10:00:00+07:00",
+             "return_at": "2027-02-26T10:00:00+08:00", "price": 1200000, "link": "/search/JKT2002DPS26021?t=x",
+             "origin_airport": "CGK", "destination_airport": "DPS"},
+            {"destination": "SIN", "departure_at": "2027-02-20T10:00:00+07:00",
+             "return_at": "2027-02-22T10:00:00+08:00", "price": 900000},          # 2 nights: filtered
+            {"destination": "KUL", "departure_at": "2027-02-20T10:00:00+07:00",
+             "return_at": "2027-03-05T10:00:00+08:00", "price": 900000},          # 13 nights: filtered
         ]}
-        got = travelpayouts.parse(data, ROUTE, "usd")
-        self.assertEqual(len(got), 1)
-        self.assertEqual(got[0].price, 410)
+        got = travelpayouts.parse(data, ANY, "idr")
+        self.assertEqual([o.route for o in got], ["JKT-DPS"])
+        self.assertEqual(got[0].currency, "IDR")
+        self.assertEqual(got[0].extra["origin_airport"], "CGK")
         self.assertTrue(got[0].link.startswith("https://www.aviasales.com/search/"))
+
+    def test_fetch_omits_destination_for_anywhere(self):
+        with mock.patch.object(travelpayouts, "get_json", return_value={"success": True, "data": []}) as gj:
+            travelpayouts.fetch_month(ANY, "2027-02", "idr", "id", "tok")
+        params = gj.call_args[0][1]
+        self.assertNotIn("destination", params)
+        self.assertEqual(params["origin"], "JKT")
 
     def test_months_in_window(self):
         from datetime import date
@@ -161,13 +212,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(serpapi.lowest_price(data), 480)
 
 
-class DryRunTests(unittest.TestCase):
+class RunTests(unittest.TestCase):
     def test_dry_run_sends_nothing_and_writes_nothing(self):
         tmp = tempfile.mkdtemp()
-        fake = [offer(400)]
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
         with mock.patch.dict(os.environ, env), \
-             mock.patch.object(travelpayouts, "fetch_month", return_value=fake), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=[offer(1_000_000)]), \
              mock.patch.object(serpapi, "confirm") as sp, \
              mock.patch("alerts.requests.post") as post:
             rc = main.main(["--dry-run", "--state-dir", tmp])
@@ -176,18 +226,25 @@ class DryRunTests(unittest.TestCase):
         sp.assert_not_called()
         self.assertEqual(os.listdir(tmp), [])
 
-    def test_normal_run_writes_history(self):
+    def test_normal_run_writes_one_row_per_route(self):
         tmp = tempfile.mkdtemp()
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+        fares = [offer(1_000_000), offer(1_100_000, dep="2027-02-21", ret="2027-02-27"), offer(3_000_000, dest="NRT")]
         with mock.patch.dict(os.environ, env), \
-             mock.patch.object(travelpayouts, "fetch_month", return_value=[offer(400)]), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=fares), \
              mock.patch("alerts.requests.post") as post:
             post.return_value.ok = True
             rc = main.main(["--state-dir", tmp, "--test-message"])
         self.assertEqual(rc, 0)
         self.assertTrue(post.called)
-        self.assertEqual(len(read_history(os.path.join(tmp, "history.csv"))), 1)
+        rows = read_history(os.path.join(tmp, "history.csv"))
+        self.assertEqual(sorted((r["route"], r["price"]) for r in rows),
+                         [("JKT-DPS", 1_000_000.0), ("JKT-NRT", 3_000_000.0)])
         self.assertTrue(os.path.exists(os.path.join(tmp, "usage.json")))
+
+    def test_history_pruned(self):
+        h = [{"timestamp": (NOW - timedelta(days=d)).isoformat(), "route": "JKT-DPS", "price": 1.0} for d in (1, 50, 120)]
+        self.assertEqual(len(rules.prune_history(h, NOW, 90)), 2)
 
 
 if __name__ == "__main__":

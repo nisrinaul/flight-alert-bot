@@ -18,7 +18,7 @@ import yaml
 import rules
 from alerts import Telegram, format_alert
 from providers import ProviderError, serpapi, travelpayouts
-from state import Budget, append_history, load_alert_state, read_history, save_alert_state
+from state import Budget, load_alert_state, read_history, save_alert_state, write_history
 
 log = logging.getLogger("flightbot")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,7 +37,13 @@ def load_dotenv(path: str) -> None:
 
 
 def route_name(r: dict) -> str:
-    return f"{r['origin']}-{r['destination']}"
+    """'JKT-DPS' for a fixed route, 'JKT-*' when the destination is 'anywhere'."""
+    return f"{r['origin']}-{r.get('destination') or '*'}"
+
+
+def routes_lookup(routes: list[dict]) -> dict:
+    """Map fixed routes by name and 'anywhere' routes by origin, for rules.evaluate."""
+    return {(route_name(r) if r.get("destination") else r["origin"]): r for r in routes}
 
 
 def fetch_all(routes, months, budget: Budget, fetch_fn, provider: str = travelpayouts.NAME):
@@ -123,8 +129,8 @@ def run(args) -> int:
     # 2. Evaluate against history from before this run
     history = read_history(hist_path)
     alert_state = load_alert_state(alerts_path)
-    routes_cfg = {route_name(r): r for r in routes}
-    found = rules.evaluate(best, history, alert_state, routes_cfg, cfg["alerts"], now)
+    found = rules.evaluate(best, history, alert_state, routes_lookup(routes), cfg["alerts"], now)
+    route_best = rules.cheapest_per_route(best)
 
     # 3. Optional live confirmation (SerpApi), budget-guarded, never in dry-run
     sp = pcfg.get("serpapi", {})
@@ -156,28 +162,25 @@ def run(args) -> int:
                    f"({cfg.get('budget_warning_pct', 80)}% warning). It stops at the cap."):
             budget.mark_warned(p)
     if budget.data.get("last_heartbeat") != budget.month:
-        tracked = len(history) + len(best)
-        lows = {}
-        for o in best:
-            lows[o.route] = min(lows.get(o.route, o.price), o.price)
-        low_txt = ", ".join(f"{k} {v:,.0f}" for k, v in lows.items()) or "no fares fetched"
-        if tg.send(f"💓 Flight bot is alive. {tracked} prices tracked so far. "
-                   f"Current lows: {low_txt}. Calls this month: {dict(budget.data['calls'])}"):
+        tracked = len(history) + len(route_best)
+        lows = sorted(route_best.values(), key=lambda o: o.price)[:5]
+        low_txt = ", ".join(f"{o.route} {o.price:,.0f} {o.currency}" for o in lows) or "no fares fetched"
+        if tg.send(f"💓 Flight bot is alive. {tracked} prices tracked across {len(route_best)} route(s) this run. "
+                   f"Cheapest now: {low_txt}. Calls this month: {dict(budget.data['calls'])}"):
             budget.data["last_heartbeat"] = budget.month
 
     # 6. Persist (not in dry-run)
     if args.dry_run:
         log.info("dry-run: state not written")
         return 0
-    append_history(hist_path, [
+    # One history row per route per run (that run's cheapest fare), pruned to keep the repo small.
+    new_rows = [
         {"timestamp": now.isoformat(), "route": o.route, "depart_date": o.depart_date,
          "return_date": o.return_date, "price": o.price, "currency": o.currency, "source": o.source}
-        for o in best
-    ])
-    by_route: dict[str, float] = {}
-    for o in best:
-        by_route[o.route] = min(by_route.get(o.route, o.price), o.price)
-    alert_state["last_best"].update(by_route)
+        for o in route_best.values()
+    ]
+    write_history(hist_path, rules.prune_history(history, now, cfg.get("history_keep_days", 90)) + new_rows)
+    alert_state["last_best"].update({r: o.price for r, o in route_best.items()})
     save_alert_state(alerts_path, alert_state)
     budget.save()
     return 0

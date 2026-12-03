@@ -1,44 +1,48 @@
 # Flight price alert bot configuration.
-# Edit the routes block with your airports and prices, then commit.
 
 # Kill switch: false = no API calls at all (the workflow still runs and exits).
 enabled: true
 
-currency: usd          # Travelpayouts currency code (usd, eur, idr, ...)
-market: us             # Travelpayouts market (affects which cached fares you see)
+currency: idr          # Travelpayouts currency code
+market: id             # Travelpayouts market (Indonesia)
 
 # Search window for departures. Covers ~Feb 15 to Mar 15 2027, +/- 2 weeks.
 window:
   start: "2027-02-01"
   end: "2027-03-29"
 
-# One entry per route. Fill in the placeholders (IATA codes, 3 letters).
+# One entry per route. Leave destination empty ("") for "anywhere":
+# each destination found is then tracked as its own route (JKT-DPS, JKT-SIN, ...).
 routes:
-  - origin: "CGK"            # TODO: your origin airport/city code
-    destination: "NRT"       # TODO: your destination airport/city code
+  - origin: "JKT"            # Jakarta, all airports (CGK + HLP)
+    destination: ""          # anywhere
     trip: round_trip         # round_trip | one_way
-    trip_length_days: [7, 14]  # min/max nights away (ignored for one_way)
-    max_price: 450           # alert whenever a fare is at or below this
+    trip_length_days: [5, 8] # nights away
+    max_price: null          # e.g. 3000000 to also alert on any fare under Rp3jt
     direct_only: false
 
 alerts:
-  percentile: 10            # alert if price <= this percentile of the route history
-  min_history_days: 14      # ...but only once history spans this many days
-  min_history_points: 20    # ...and has at least this many data points
-  drop_pct: 15              # alert if route best dropped >= this % vs the previous run
-  dedupe_days: 7            # don't re-alert the same route/dates within this many days
+  below_usual_pct: 30       # alert when a route's cheapest fare is >= 30% below its usual price
+  usual_window_days: 60     # "usual" = median of that route's cheapest fare per run over this window
+  min_history_days: 14      # need this much history for a route before judging "usual"
+  min_history_points: 20    # ...and at least this many runs that saw the route
+  percentile: null          # optional extra rule, e.g. 10 = alert at <= 10th percentile
+  drop_pct: null            # optional extra rule, e.g. 15 = alert on a 15% drop vs last run
+  dedupe_days: 7            # don't re-alert the same route within this many days
   redrop_pct: 5             # ...unless the price fell at least this % further
   max_alerts_per_run: 5     # cap message size
+
+history_keep_days: 90       # older rows are pruned from state/history.csv
 
 budget_warning_pct: 80      # one Telegram warning when a provider hits this % of its cap
 
 providers:
   travelpayouts:
     enabled: true
-    monthly_call_cap: 2000  # self-imposed; ~2 runs/day x routes x months is far below
+    monthly_call_cap: 2000  # self-imposed; 2 runs/day x 1 route x 2 months = ~120/month
   serpapi:
     enabled: false          # OFF by default. Only confirms top candidates.
     monthly_call_cap: 200   # 80% of the 250/month free plan
     max_calls_per_run: 2    # 1 to 3
     hl: en
-    gl: us
+    gl: id

@@ -15,8 +15,9 @@ def confirm(offer: Offer, currency: str, api_key: str, hl: str = "en", gl: str =
     """Return the lowest live price Google Flights shows for this offer's dates, or None."""
     params = {
         "engine": "google_flights",
-        "departure_id": offer.origin,
-        "arrival_id": offer.destination,
+        # Prefer the exact airports (CGK) over city codes (JKT), which Google may not accept.
+        "departure_id": offer.extra.get("origin_airport") or offer.origin,
+        "arrival_id": offer.extra.get("destination_airport") or offer.destination,
         "outbound_date": offer.depart_date,
         "type": "1" if offer.return_date else "2",  # 1 = round trip, 2 = one way
         "currency": currency.upper(),

@@ -8,20 +8,22 @@ Each run (2×/day, from GitHub Actions cron):
 
 1. Loads `config.yaml` and `state/usage.json`. If `enabled: false`, it stops and makes no API calls.
 2. Makes **one Travelpayouts call per route per departure month** (not per day), within a hard monthly cap. Responses are cached inside the run.
-3. Keeps the cheapest fare per route and date pair, then appends those rows to `state/history.csv`.
+3. Keeps the cheapest fare per destination and records it in `state/history.csv` (pruned to 90 days).
 4. Checks the alert rules (below) and dedupes them against `state/alerts.json`.
 5. Sends one Telegram message listing up to 5 deals, each with Google Flights and Aviasales links.
 6. If `serpapi.enabled: true` and budget remains, it also checks the top 1–3 deals live on Google Flights via SerpApi. This is **off by default**.
 7. Sends a one-time warning at 80% of any provider cap, plus a monthly "bot is alive" heartbeat.
 8. Commits `state/` back to the repo.
 
-### Alert rules
-A fare triggers an alert when **any** of these is true:
-- Price ≤ the route's `max_price`.
-- Price ≤ the 10th percentile of that route's history, once the history covers **≥14 days and ≥20 data points**.
-- The route's cheapest fare dropped **≥15%** vs the previous run's cheapest.
+### Current setup
+Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, departing Feb 1 to Mar 29 2027, priced in **IDR**. Each destination the API returns (JKT-DPS, JKT-SIN, JKT-NRT, ...) is tracked as its own route with its own "usual" price.
 
-**Dedupe:** the same route and dates are not re-alerted within 7 days unless the price falls a further 5% or more.
+### Alert rules
+History stores **one row per destination per run**: that run's cheapest fare. Each run, only the cheapest fare per destination is judged.
+- **Main rule:** alert when a destination's cheapest fare is **≥30% below its usual price**. "Usual" is the median of that destination's cheapest fares over the last 60 days. A destination is only judged once it has **≥14 days and ≥20 runs** of history, so expect the first alerts about 2 weeks after setup.
+- Optional rules, off by default (set a number in `config.yaml` to enable): `max_price` (absolute ceiling, e.g. 3000000), `percentile`, `drop_pct` (drop vs previous run).
+
+**Dedupe:** the same destination is not re-alerted within 7 days unless the price falls a further 5% or more, even if the cheapest dates moved.
 
 ## Verified free-tier limits (checked 2026-12-03)
 
@@ -34,7 +36,7 @@ A fare triggers an alert when **any** of these is true:
 **Caveats:** the Travelpayouts support pages blocked automated fetching (HTTP 403), so the endpoint details above come from search excerpts of those pages. Before you rely on them, open the two links in a browser and confirm three things: (a) the `prices_for_dates` params (`departure_at` as `YYYY-MM`, `one_way`, `currency`, `market`, `limit`), (b) whether the `link` field is still returned, and (c) any terms about personal or non-affiliate use. Travelpayouts is an affiliate program, so personal-only use may be against its terms. Check before relying on it long-term.
 
 ### Expected usage
-- Travelpayouts: routes × months × 2 runs/day × 30 days. With 1 route and 2 months that is **~120 calls/month** (cap: 2,000).
+- Travelpayouts: routes × months × 2 runs/day × 30 days. "Anywhere from JKT" counts as 1 route (one call per month returns up to 1,000 fares to all destinations), so that is **~120 calls/month** (cap: 2,000).
 - GitHub Actions: about 30–60 s per run × 60 runs, which is **≤ 60 min/month**. That fits easily in a private repo's free allowance, so **a private repo is fine**. A public repo also works, since no secrets live in code and price history is harmless.
 - SerpApi (if enabled): ≤ 2 calls per run, and only on runs that produced an alert. Hard cap: 200/month.
 
@@ -46,7 +48,7 @@ A fare triggers an alert when **any** of these is true:
 4. **GitHub repo:** create a repo (private or public) and push this folder. Under Settings → Secrets and variables → Actions → *New repository secret*, add:
    `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TRAVELPAYOUTS_TOKEN`, and optionally `SERPAPI_KEY`.
    Then go to Settings → Actions → General → Workflow permissions and make sure "Read and write" is allowed, or rely on the `permissions:` block in the workflow.
-5. **Edit `config.yaml`:** set your routes (IATA codes), trip type, trip length, `max_price`, and currency.
+5. **(Optional) edit `config.yaml`:** it's already set to Jakarta → anywhere, 5–8 nights, IDR, 30% below usual. Change routes, dates, or thresholds there.
 6. **First run:** go to Actions → *Check flight prices* → **Run workflow** (leave "Send a Telegram test message" ticked). Check that you get a Telegram test message (and probably the monthly heartbeat), and that a commit adds `state/history.csv`.
 
 ## Local use
@@ -82,4 +84,5 @@ Never add a payment card to Travelpayouts, SerpApi, or GitHub. Without one, noth
 - Travelpayouts fares are a **cache** of recent user searches. Treat an alert as "worth checking", then confirm the price on the booking site. Fares can vanish fast.
 - If your route returns few or no fares (check `state/history.csv` after a few runs), coverage is thin. The fallback is enabling SerpApi within its 250/month free quota. With 1 route, 2 runs/day, and checks only on alert runs, that stays well under the cap.
 - "Skip dates already in alert state" saves no API calls here, because calls are already per month and not per date. Dedupe handles the repeat-alert side.
-- `state/history.csv` grows by about (routes × ~60 dates) rows per run, roughly a few MB per year. That's fine to keep in git, and you can trim old rows anytime.
+- `state/history.csv` holds one row per destination per run and is pruned to the last 90 days (`history_keep_days`), so it stays at a few MB at most.
+- "Anywhere" relies on the API returning fares when `destination` is left out of the request. If the first runs log 0 fares, list specific destinations as separate routes instead (e.g. `DPS`, `SIN`, `KUL`, `BKK`, `NRT`). Each costs ~60 calls/month, still far under the cap.

@@ -83,14 +83,16 @@ def read_history(path: str) -> list[dict]:
     return [r for r in rows if r["price"] is not None]
 
 
-def append_history(path: str, rows: list[dict]) -> None:
-    new = not os.path.exists(path)
+def write_history(path: str, rows: list[dict]) -> None:
+    """Rewrite the whole history file (atomically) with `rows`."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a", newline="", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=HISTORY_FIELDS, extrasaction="ignore")
-        if new:
-            w.writeheader()
-        w.writerows(rows)
+        w.writeheader()
+        for r in rows:
+            w.writerow({**r, "price": f"{float(r['price']):.0f}"})
+    os.replace(tmp, path)
 
 
 def load_alert_state(path: str) -> dict:
