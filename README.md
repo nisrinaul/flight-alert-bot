@@ -31,7 +31,7 @@ Without the `SERPAPI_KEY` secret, the Explore part is skipped and logged. Everyt
 ### Current setup
 Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, priced in **IDR**. Each destination the API returns (JKT-DPS, JKT-SIN, JKT-NRT, ...) is tracked as its own route with its own "usual" price.
 
-**Departure window is rolling:** every run only considers flights departing **at least 4 months** and at most 6 months after the day of that check. For example, a check on Dec 3 2026 covers departures from Apr 3 to Jun 3 2027. Change this with `window.min_months_ahead` / `max_months_ahead`.
+**Rolling windows:** every run **watches** departures 3–6 months after the day of that check, and records them for "usual" prices. Only fares departing **at least 4 months** ahead can trigger an alert or appear in the digest. For example, a check on Dec 4 2026 watches Mar 4 – Jun 4 2027 and alerts only on Apr 4 – Jun 4 2027. Change these with `window.min_months_ahead` / `max_months_ahead` (watch) and `alerts.min_months_ahead` (alert). Watching from 3 months helps because regional Asian fares often bottom out 1–4 months before departure.
 
 **Two result groups, by checked baggage.** The price data has no baggage field, so fares are grouped by airline as a rule of thumb (list in `config.yaml` → `baggage.lcc_airlines`):
 1. **🎒 Low-cost, checked bag usually NOT included:** LCCs (AirAsia, Scoot, Jetstar, VietJet, Cebu Pacific, Lion group, Citilink, Super Air Jet) on **international** routes.

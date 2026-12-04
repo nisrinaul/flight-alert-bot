@@ -274,13 +274,19 @@ def run(args) -> int:
     best = rules.best_per_date(offers)
 
     # 2. Evaluate against history from before this run
+    # Everything in the watch window feeds the history ("usual" prices); only fares departing
+    # at least alerts.min_months_ahead from today can trigger alerts or appear in the digest.
     acfg = cfg["alerts"]
-    found = rules.evaluate(best, history, alert_state, routes_lookup(routes), acfg, now,
+    alert_from = add_months(now.date(), int(acfg.get("min_months_ahead", 0)))
+    eligible = [o for o in best if date.fromisoformat(o.depart_date) >= alert_from]
+    log.info("alertable fares (departing %s or later): %d of %d", alert_from, len(eligible), len(best))
+    found = rules.evaluate(eligible, history, alert_state, routes_lookup(routes), acfg, now,
                            region_caps=dcfg.get("region_max_price"))
     for a in found:
-        a["alternatives"] = rules.alternatives(best, a["offer"], acfg.get("alternative_dates", 3),
+        a["alternatives"] = rules.alternatives(eligible, a["offer"], acfg.get("alternative_dates", 3),
                                                acfg.get("alternative_within_pct", 10))
-    route_best = rules.cheapest_per_route(best)
+    route_best = rules.cheapest_per_route(best)          # for history
+    alert_best = rules.cheapest_per_route(eligible)      # for the digest
 
     # Data-source health: warn after N empty runs in a row, and again when it recovers.
     msg = health.update(alert_state.setdefault("health", {}), calls, raw_count, errors,
@@ -306,7 +312,7 @@ def run(args) -> int:
                     log.warning("serpapi check failed: %s", e)
 
     # 4. Send alerts
-    want_digest = bool(route_best) and (args.digest or digest.is_due(cfg.get("digest") or {}, alert_state, now))
+    want_digest = bool(alert_best) and (args.digest or digest.is_due(cfg.get("digest") or {}, alert_state, now))
     airlines = reference.load_airline_names(state_dir, month, write=not args.dry_run) if (found or want_digest) else {}
     if found:
         if tg.send(format_alert(found, airlines, cities)) and not args.dry_run:
@@ -316,10 +322,11 @@ def run(args) -> int:
 
     # 4b. Weekly digest (+ price chart)
     if want_digest:
-        text, chart_routes = digest.build(route_best, history, now, cities, airlines, acfg,
+        text, chart_routes = digest.build(alert_best, history, now, cities, airlines, acfg,
                                           int((cfg.get("digest") or {}).get("top_n", 10)))
         sent = tg.send(text)
-        png = charts.price_chart(history + history_rows(route_best, now), chart_routes, digest.chart_labels(chart_routes, route_best, cities),
+        png = charts.price_chart(history + history_rows(route_best, now), chart_routes,
+                                 digest.chart_labels(chart_routes, alert_best, cities),
                                  now, acfg.get("usual_window_days", 60), currency)
         if png:
             tg.send_photo(png, "Daily cheapest fare for this week's cheapest destinations")

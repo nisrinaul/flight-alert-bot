@@ -555,21 +555,32 @@ class RunTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_fares_under_4_months_out_are_dropped(self):
+    def test_watch_3_months_but_alert_only_4_plus(self):
         tmp = tempfile.mkdtemp()
+        cfg = main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml"), encoding="utf-8"))
+        cfg["routes"][0]["max_price"] = 2_000_000          # make every fare alert-worthy
+        cfg["providers"]["serpapi"]["enabled"] = False
+        cfg_path = os.path.join(tmp, "config.yaml")
+        main.yaml.safe_dump(cfg, open(cfg_path, "w", encoding="utf-8"))
+        state_dir = os.path.join(tmp, "state")
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
-        fares = [offer(500_000, dep="2027-03-20", ret="2027-03-26"),    # < 4 months ahead: excluded
-                 offer(1_000_000, dep="2027-04-03", ret="2027-04-09")]  # exactly 4 months: kept
+        fares = [offer(400_000, dest="NRT", dep="2027-02-20", ret="2027-02-26"),   # < 3 months: not watched
+                 offer(500_000, dest="DPS", dep="2027-03-20", ret="2027-03-26"),   # 3-4 months: recorded only
+                 offer(1_000_000, dest="SIN", dep="2027-04-03", ret="2027-04-09")]  # 4 months: can alert
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(travelpayouts, "fetch_month", return_value=fares) as fm, \
              mock.patch("alerts.requests.post") as post:
             post.return_value.ok = True
-            main.main(["--state-dir", tmp])
-        self.assertEqual(sorted({c[0][1] for c in fm.call_args_list}), ["2027-04", "2027-05", "2027-06"])
-        n_routes = len(main.expand_routes(main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml")))["routes"]))
-        self.assertEqual(len(fm.call_args_list), n_routes * 3)   # one call per route per month
-        rows = read_history(os.path.join(tmp, "history.csv"))
-        self.assertEqual([(r["depart_date"], r["price"]) for r in rows], [("2027-04-03", 1_000_000.0)])
+            main.main(["--state-dir", state_dir, "--config", cfg_path])
+        # NOW = Dec 3 2026 -> watch Mar 3 .. Jun 3 2027, one call per route per month
+        self.assertEqual(sorted({c[0][1] for c in fm.call_args_list}), ["2027-03", "2027-04", "2027-05", "2027-06"])
+        self.assertEqual(len(fm.call_args_list), len(main.expand_routes(cfg["routes"])) * 4)
+        rows = read_history(os.path.join(state_dir, "history.csv"))
+        self.assertEqual(sorted(r["route"] for r in rows), ["JKT-DPS", "JKT-SIN"])
+        alert_texts = [c.kwargs["json"]["text"] for c in post.call_args_list if "Low fare alert" in c.kwargs["json"]["text"]]
+        self.assertEqual(len(alert_texts), 1)
+        self.assertIn("SIN", alert_texts[0])
+        self.assertNotIn("DPS", alert_texts[0])
 
     def test_explore_and_flight_checks_rotate_and_record(self):
         tmp = tempfile.mkdtemp()
@@ -593,7 +604,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual((len(first_areas), len(second_areas)), (2, 2))
         self.assertNotEqual(first_areas, second_areas)            # explore rotation moved on
         self.assertEqual((first_dates, second_dates),              # cities alternate, CGK departure
-                         ([("ICN", "2027-04-03")], [("TAS", "2027-04-03")]))
+                         ([("ICN", "2027-03-03")], [("TAS", "2027-03-03")]))
         self.assertEqual(fs.call_args_list[0][0][0], "CGK")
         import json
         usage = json.load(open(os.path.join(tmp, "usage.json")))

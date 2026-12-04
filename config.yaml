@@ -6,11 +6,12 @@ enabled: true
 currency: idr          # Travelpayouts currency code
 market: id             # Travelpayouts market (Indonesia)
 
-# Departure window, recomputed from today's date on every run.
-# Flights must leave at least min_months_ahead from the day of the check.
+# Watch window: departures the bot fetches and records, recomputed from today on every run.
+# Watching from 3 months gives better "usual" prices; alerts.min_months_ahead (below)
+# decides which of these can actually trigger an alert.
 window:
-  min_months_ahead: 4       # e.g. checked Dec 3 2026 -> earliest departure Apr 3 2027
-  max_months_ahead: 6       # ...latest departure Jun 3 2027
+  min_months_ahead: 3       # e.g. checked Dec 4 2026 -> watch departures from Mar 4 2027
+  max_months_ahead: 6       # ...to Jun 4 2027
   # start: "2027-04-01"     # optional fixed bounds that narrow the rolling window
   # end: "2027-06-30"
 
@@ -79,6 +80,7 @@ digest:
 health_alert_after_runs: 3
 
 alerts:
+  min_months_ahead: 4       # only alert (and list in the digest) fares departing 4+ months from today
   below_usual_pct: 30       # alert when a route's cheapest fare is >= 30% below its usual price
   usual_window_days: 60     # "usual" = median of that route's cheapest fare per run over this window
   min_history_days: 14      # need this much history for a route before judging "usual"
@@ -118,8 +120,8 @@ providers:
       travel_duration: 2         # 1 = weekend, 2 = one week, 3 = two weeks
       trip_length_days: [5, 8]
       min_days_in_month: 7       # skip a calendar month with < 7 days inside the window
-      # 3 countries x ~2 months = ~6 searches per full sweep. 2 per run x 60 runs = 120/month,
-      # so each country+month is re-checked about every 1.5 days.
+      # 3 countries x ~3 months = ~9 searches per full sweep. 2 per run x 60 runs = 120/month,
+      # so each country+month is re-checked about every 2-2.5 days.
       searches_per_run: 2
       countries:                 # Google (Freebase) IDs, verified on Wikidata
         JP: "/m/03_3d"           # Japan
