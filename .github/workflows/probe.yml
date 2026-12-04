@@ -1,9 +1,15 @@
 name: Probe data coverage
 
-# Manual-only diagnostic: counts how many fares Travelpayouts returns under
-# different settings. Read-only; makes ~38 API calls; commits nothing.
+# Manual-only diagnostics. Read-only; commits nothing.
+#   mode=travelpayouts: counts Travelpayouts fares under different settings (~16 calls)
+#   mode=explore:       tries Google Travel Explore variants (up to 4 SerpApi searches)
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [travelpayouts, explore]
+        default: travelpayouts
 
 permissions:
   contents: read
@@ -19,6 +25,11 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python tools/probe.py
+      - if: ${{ inputs.mode == 'travelpayouts' }}
+        run: python tools/probe.py
         env:
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
+      - if: ${{ inputs.mode == 'explore' }}
+        run: python tools/probe_explore.py
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
