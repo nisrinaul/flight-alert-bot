@@ -104,6 +104,58 @@ def pick_batch(targets: list, cursor: int, n: int) -> tuple[list, int]:
     return batch, (start + n) % len(targets)
 
 
+def is_free_error(err: Exception) -> bool:
+    """SerpApi doesn't charge for searches that error out or come back empty."""
+    return "Empty results" in str(err) or "HTTP 4" in str(err) or "HTTP 5" in str(err)
+
+
+def date_pairs(start: date, end: date, nights: int = 7, step_days: int = 4) -> list[tuple[str, str]]:
+    """Departure every `step_days` from `start`, returning `nights` later, departure within [start, end]."""
+    out, d = [], start
+    while d <= end:
+        out.append((d.isoformat(), (d + timedelta(days=nights)).isoformat()))
+        d += timedelta(days=step_days)
+    return out
+
+
+def flights_search(departure_id: str, arrival_id: str, outbound: str, inbound: str, api_key: str,
+                   currency: str, gl: str = "id", hl: str = "en") -> dict:
+    """One Google Flights round-trip search for exact dates (1 SerpApi credit)."""
+    data = get_json(URL, {
+        "engine": "google_flights", "departure_id": departure_id, "arrival_id": arrival_id,
+        "outbound_date": outbound, "return_date": inbound, "type": "1",
+        "currency": currency.upper(), "gl": gl, "hl": hl, "api_key": api_key,
+    })
+    if data.get("error"):
+        raise ProviderError(f"serpapi: {data['error']}")
+    return data
+
+
+def parse_flights(data: dict, origin: str, city: str, outbound: str, inbound: str, currency: str) -> list[Offer]:
+    """Cheapest itinerary from a Google Flights result, with Google's typical price range."""
+    options = [f for b in ("best_flights", "other_flights") for f in data.get(b) or []
+               if isinstance(f.get("price"), (int, float))]
+    if not options:
+        return []
+    best = min(options, key=lambda f: f["price"])
+    legs = best.get("flights") or [{}]
+    flight_no = (legs[0].get("flight_number") or "").split(" ")[0]
+    insights = data.get("price_insights") or {}
+    typical = insights.get("typical_price_range")
+    return [Offer(
+        route=f"{origin}-{city}", origin=origin, destination=city, depart_date=outbound, return_date=inbound,
+        price=float(best["price"]), currency=currency.upper(), source="google_flights",
+        extra={
+            "airline": flight_no.upper() if 2 <= len(flight_no) <= 3 else "",
+            "airline_name": legs[0].get("airline", ""),
+            "transfers": max(len(legs) - 1, 0),
+            "destination_airport": ((legs[-1].get("arrival_airport") or {}).get("id") or ""),
+            "google_typical": typical if isinstance(typical, list) and len(typical) == 2 else None,
+            "google_price_level": insights.get("price_level", ""),
+        },
+    )]
+
+
 def confirm(offer: Offer, currency: str, api_key: str, hl: str = "en", gl: str = "us") -> float | None:
     """Google Flights: lowest live price for this offer's exact dates, or None."""
     params = {

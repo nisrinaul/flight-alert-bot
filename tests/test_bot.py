@@ -256,11 +256,38 @@ class ExploreTests(unittest.TestCase):
         self.assertEqual(reference.airline_label("", {}, "Scoot"), "Scoot")
         self.assertEqual(reference.airline_label("TR", {}, "Scoot"), "Scoot (TR)")
 
-    def test_shipped_explore_budget_fits_free_plan(self):
+    def test_shipped_serpapi_budget_fits_free_plan(self):
         cfg = main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml"), encoding="utf-8"))
         sp = cfg["providers"]["serpapi"]
-        self.assertLessEqual(sp["explore"]["searches_per_run"] * 2 * 31, sp["monthly_call_cap"])
+        per_run = sp["explore"]["searches_per_run"] + sum(c["searches_per_run"] for c in sp.get("flight_checks", []))
+        self.assertLessEqual(per_run * 2 * 30, sp["monthly_call_cap"])
         self.assertLessEqual(sp["monthly_call_cap"], 250 * 0.8)
+
+    def test_date_pairs(self):
+        from datetime import date
+        pairs = serpapi.date_pairs(date(2027, 4, 4), date(2027, 4, 14), nights=7, step_days=4)
+        self.assertEqual(pairs, [("2027-04-04", "2027-04-11"), ("2027-04-08", "2027-04-15"),
+                                 ("2027-04-12", "2027-04-19")])
+
+    def test_parse_flights_cheapest_with_typical_range(self):
+        data = {"best_flights": [{"price": 7_200_000, "flights": [
+                    {"airline": "Korean Air", "flight_number": "KE 628", "arrival_airport": {"id": "ICN"}}]}],
+                "other_flights": [{"price": 6_100_000, "flights": [
+                    {"airline": "Garuda Indonesia", "flight_number": "GA 878", "arrival_airport": {"id": "ICN"}}]},
+                    {"price": 5_500_000, "flights": [
+                        {"airline": "Scoot", "flight_number": "TR 277", "arrival_airport": {"id": "SIN"}},
+                        {"airline": "Scoot", "flight_number": "TR 898", "arrival_airport": {"id": "ICN"}}]}],
+                "price_insights": {"typical_price_range": [6_000_000, 8_000_000], "price_level": "low"}}
+        o, = serpapi.parse_flights(data, "JKT", "SEL", "2027-04-04", "2027-04-11", "idr")
+        self.assertEqual((o.route, o.price, o.extra["airline"], o.extra["transfers"]), ("JKT-SEL", 5_500_000, "TR", 1))
+        self.assertEqual(o.extra["google_typical"], [6_000_000, 8_000_000])
+        from alerts import format_alert
+        msg = format_alert([{"offer": o, "reasons": ["x"], "vs_usual_pct": None, "usual": None}])
+        self.assertIn("Google: typical 6,000,000–8,000,000 (now: low)", msg)
+
+    def test_empty_results_are_free(self):
+        self.assertTrue(serpapi.is_free_error(ProviderError('serpapi: Empty results for departure_id: "CGK"')))
+        self.assertFalse(serpapi.is_free_error(ProviderError("timeout")))
 
 
 class RouteListTests(unittest.TestCase):
@@ -544,29 +571,49 @@ class RunTests(unittest.TestCase):
         rows = read_history(os.path.join(tmp, "history.csv"))
         self.assertEqual([(r["depart_date"], r["price"]) for r in rows], [("2027-04-03", 1_000_000.0)])
 
-    def test_explore_runs_three_searches_rotates_and_records(self):
+    def test_explore_and_flight_checks_rotate_and_record(self):
         tmp = tempfile.mkdtemp()
         env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
+        seoul = {"best_flights": [{"price": 6_000_000, "flights": [{"airline": "Korean Air", "flight_number": "KE 628"}]}]}
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(travelpayouts, "fetch_month", return_value=[]), \
              mock.patch.object(main.reference, "load_airport_cities", return_value=AIRPORT_CITY), \
              mock.patch.object(serpapi, "explore", return_value=EXPLORE_JP) as ex, \
+             mock.patch.object(serpapi, "flights_search", return_value=seoul) as fs, \
              mock.patch("alerts.requests.post") as post:
             post.return_value.ok = True
             self.assertEqual(main.main(["--state-dir", tmp]), 0)
             first_areas = [c[0][1] for c in ex.call_args_list]
-            self.assertEqual(len(first_areas), 3)
+            first_dates = [c[0][2] for c in fs.call_args_list]
             ex.reset_mock()
+            fs.reset_mock()
             main.main(["--state-dir", tmp])
             second_areas = [c[0][1] for c in ex.call_args_list]
-        self.assertEqual(len(second_areas), 3)
-        self.assertNotEqual(first_areas, second_areas)            # rotation moved on
+            second_dates = [c[0][2] for c in fs.call_args_list]
+        self.assertEqual((len(first_areas), len(second_areas)), (2, 2))
+        self.assertNotEqual(first_areas, second_areas)            # explore rotation moved on
+        self.assertEqual((first_dates, second_dates), (["2027-04-03"], ["2027-04-07"]))   # date rotation
         import json
         usage = json.load(open(os.path.join(tmp, "usage.json")))
         self.assertEqual(usage["calls"]["serpapi"], 6)
         routes = {r["route"] for r in read_history(os.path.join(tmp, "history.csv"))}
         self.assertIn("JKT-TYO", routes)
         self.assertIn("JKT-OSA (LCC)", routes)                      # Scoot to Japan = no-bag group
+        self.assertIn("JKT-SEL", routes)
+
+    def test_empty_explore_search_not_counted(self):
+        tmp = tempfile.mkdtemp()
+        env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=[]), \
+             mock.patch.object(main.reference, "load_airport_cities", return_value=AIRPORT_CITY), \
+             mock.patch.object(serpapi, "explore", side_effect=ProviderError("serpapi: Empty results for x")), \
+             mock.patch.object(serpapi, "flights_search", return_value={}), \
+             mock.patch("alerts.requests.post") as post:
+            post.return_value.ok = True
+            main.main(["--state-dir", tmp])
+        import json
+        self.assertEqual(json.load(open(os.path.join(tmp, "usage.json")))["calls"]["serpapi"], 1)  # flight check only
 
     def test_explore_stops_at_cap(self):
         tmp = tempfile.mkdtemp()
@@ -579,10 +626,12 @@ class RunTests(unittest.TestCase):
              mock.patch.object(travelpayouts, "fetch_month", return_value=[]), \
              mock.patch.object(main.reference, "load_airport_cities", return_value=AIRPORT_CITY), \
              mock.patch.object(serpapi, "explore", return_value=EXPLORE_JP) as ex, \
+             mock.patch.object(serpapi, "flights_search", return_value={}) as fs, \
              mock.patch("alerts.requests.post") as post:
             post.return_value.ok = True
             main.main(["--state-dir", tmp])
         self.assertEqual(ex.call_count, 1)                          # 199 -> 200, then hard stop
+        self.assertEqual(fs.call_count, 0)
         self.assertEqual(json.load(open(os.path.join(tmp, "usage.json")))["calls"]["serpapi"], 200)
 
     def test_dry_run_sends_nothing_and_writes_nothing(self):

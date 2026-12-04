@@ -119,13 +119,17 @@ def _alert_lines(a: dict, names: dict, cities: dict, note_fn) -> list[str]:
     ]
     if note_fn:
         lines.append(f"🧳 {html.escape(note_fn(o))}")
+    typical = o.extra.get("google_typical")
+    if typical:
+        level = o.extra.get("google_price_level") or ""
+        lines.append(f"📊 Google: typical {typical[0]:,.0f}–{typical[1]:,.0f}" + (f" (now: {html.escape(level)})" if level else ""))
     if a.get("alternatives"):
         alts = " · ".join(f"{_short(x.depart_date)}–{_short(x.return_date)} {x.price:,.0f}" for x in a["alternatives"])
         lines.append(f"📆 Also cheap: {html.escape(alts)}")
     lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
     if a.get("live_price") is not None:
         lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
-    source = ("Google (live when checked, via SerpApi)" if o.source == "google_explore"
+    source = ("Google (live when checked, via SerpApi)" if o.source.startswith("google")
               else f"{o.source} (cached, verify before booking)")
     lines.append(f"Source: {html.escape(source)}")
     lines.append(
