@@ -1,5 +1,6 @@
 {
-  "explore_cursor": 3,
+  "explore_cursor": 5,
+  "flights_cursor_SEL": 1,
   "health": {
     "bad_runs": 0,
     "last_error": "",
