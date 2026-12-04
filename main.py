@@ -118,6 +118,48 @@ def departure_window(wcfg: dict, today: date) -> tuple[date, date]:
     return start, end
 
 
+def fetch_explore(cfg, budget: Budget, alert_state: dict, start: date, end: date, state_dir: str,
+                  currency: str, dry_run: bool, month: str):
+    """Run this run's share of Travel Explore searches. Returns (offers, calls, errors)."""
+    sp = (cfg.get("providers") or {}).get("serpapi") or {}
+    ex = sp.get("explore") or {}
+    if not (sp.get("enabled") and ex.get("enabled")):
+        return [], 0, 0
+    key = os.getenv("SERPAPI_KEY")
+    if not key:
+        log.warning("serpapi explore enabled but SERPAPI_KEY not set; skipping (add the GitHub secret)")
+        return [], 0, 0
+    if dry_run:
+        log.info("dry-run: skipping SerpApi explore searches (they use the monthly quota)")
+        return [], 0, 0
+
+    targets = serpapi.explore_targets(ex.get("countries") or {}, start, end, int(ex.get("min_days_in_month", 7)))
+    batch, cursor = serpapi.pick_batch(targets, int(alert_state.get("explore_cursor", 0)),
+                                       int(ex.get("searches_per_run", 3)))
+    airport_city = reference.load_airport_cities(state_dir, month) if batch else {}
+    route_cfg = {"trip_length_days": ex.get("trip_length_days") or [5, 8]}
+    offers, calls, errors = [], 0, 0
+    for country, area, y, m in batch:
+        if not budget.can_call(serpapi.NAME):
+            log.warning("serpapi monthly cap reached (%s/%s); skipping explore",
+                        budget.used(serpapi.NAME), budget.caps.get(serpapi.NAME))
+            break
+        budget.record(serpapi.NAME)
+        calls += 1
+        try:
+            data = serpapi.explore(ex.get("departure_id", "CGK,HLP"), area, m, key, currency,
+                                   int(ex.get("travel_duration", 2)), sp.get("gl", "id"), sp.get("hl", "en"))
+            got = serpapi.parse_explore(data, ex.get("origin", "JKT"), airport_city, currency,
+                                        route_cfg["trip_length_days"])
+            log.info("explore %s %d-%02d: %d destinations", country, y, m, len(got))
+            offers += got
+        except ProviderError as e:
+            errors += 1
+            log.warning("explore %s %d-%02d failed: %s", country, y, m, e)
+    alert_state["explore_cursor"] = cursor
+    return offers, calls, errors
+
+
 def history_rows(route_best: dict, now: datetime) -> list[dict]:
     return [
         {"timestamp": now.isoformat(), "route": o.route, "depart_date": o.depart_date,
@@ -163,6 +205,10 @@ def run(args) -> int:
     months = travelpayouts.months_in_window(start, end)
     currency = cfg.get("currency", "usd")
 
+    history = read_history(hist_path)
+    alert_state = load_alert_state(alerts_path)
+    month = now.strftime("%Y-%m")
+
     # 1. Fetch (Travelpayouts, free)
     offers, calls, errors, raw_count = [], 0, 0, 0
     tp_token = os.getenv("TRAVELPAYOUTS_TOKEN")
@@ -177,10 +223,15 @@ def run(args) -> int:
         offers, skipped, errors = fetch_all(routes, months, budget, tp_fetch)
         calls, raw_count = len(routes) * len(months) - skipped, len(offers)
         offers = [o for o in offers if in_window(o, start, end)]
-        log.info("fetched %d fares (%d in window) across %d route(s) x %d month(s); %d errors",
+        log.info("travelpayouts: %d fares (%d in window) across %d route(s) x %d month(s); %d errors",
                  raw_count, len(offers), len(routes), len(months), errors)
 
-    month = now.strftime("%Y-%m")
+    # 1b. Google Travel Explore via SerpApi (free 250/month): a few country searches per run, rotating.
+    ex_offers, ex_calls, ex_errors = fetch_explore(cfg, budget, alert_state, start, end, state_dir,
+                                                   currency, args.dry_run, month)
+    calls, errors, raw_count = calls + ex_calls, errors + ex_errors, raw_count + len(ex_offers)
+    offers += [o for o in ex_offers if in_window(o, start, end)]
+
     cities = reference.load_cities(state_dir, month, write=not args.dry_run) if offers else {}
 
     # Destination filters (regions / countries / cities), then the two baggage groups.
@@ -196,8 +247,6 @@ def run(args) -> int:
     best = rules.best_per_date(offers)
 
     # 2. Evaluate against history from before this run
-    history = read_history(hist_path)
-    alert_state = load_alert_state(alerts_path)
     acfg = cfg["alerts"]
     found = rules.evaluate(best, history, alert_state, routes_lookup(routes), acfg, now,
                            region_caps=dcfg.get("region_max_price"))
@@ -215,7 +264,7 @@ def run(args) -> int:
     # 3. Optional live confirmation (SerpApi), budget-guarded, never in dry-run
     sp = pcfg.get("serpapi", {})
     sp_key = os.getenv("SERPAPI_KEY")
-    if found and sp.get("enabled") and not args.dry_run:
+    if found and sp.get("enabled") and sp.get("confirm_alerts") and not args.dry_run:
         if not sp_key:
             log.warning("serpapi enabled but SERPAPI_KEY not set; skipping live check")
         else:

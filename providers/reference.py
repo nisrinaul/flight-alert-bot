@@ -80,6 +80,18 @@ def load_cities(state_dir: str, month: str, write: bool = True) -> dict[str, dic
     return data or {c: {"country": "ID", "name": c} for c in FALLBACK_ID_CITIES}
 
 
+AIRPORTS_URL = "https://api.travelpayouts.com/data/en/airports.json"
+
+
+def parse_airports(rows) -> dict[str, str]:
+    """airport code -> city code (NRT -> TYO), so Google results line up with Travelpayouts routes."""
+    return {r["code"]: r["city_code"] for r in rows or [] if r.get("code") and r.get("city_code")}
+
+
+def load_airport_cities(state_dir: str, month: str, write: bool = True) -> dict[str, str]:
+    return _cached_fetch(state_dir, "airports.json", AIRPORTS_URL, parse_airports, month, write)
+
+
 def city_countries(cities: dict[str, dict]) -> dict[str, str]:
     return {code: c["country"] for code, c in cities.items()}
 
@@ -90,8 +102,8 @@ def place_label(code: str, cities: dict[str, dict]) -> str:
     return f"{name} ({code})" if name and name != code else code
 
 
-def airline_label(code: str, names: dict[str, str]) -> str:
+def airline_label(code: str, names: dict[str, str], fallback_name: str = "") -> str:
     if not code:
-        return "unknown airline"
-    name = names.get(code)
+        return fallback_name or "unknown airline"
+    name = names.get(code) or fallback_name
     return f"{name} ({code})" if name else code

@@ -15,6 +15,16 @@ Each run (2×/day, from GitHub Actions cron):
 7. Sends a one-time warning at 80% of any provider cap, plus a monthly "bot is alive" heartbeat.
 8. Commits `state/` back to the repo.
 
+### Two price sources
+| Source | Covers | How often | Cost |
+|---|---|---|---|
+| **Travelpayouts** (cached Aviasales searches) | Jakarta → **anywhere** | every run (2×/day) | free |
+| **Google Travel Explore via SerpApi** (live Google prices) | Jakarta → anywhere in **South Korea, Japan, Kazakhstan, China, Uzbekistan, Morocco** | 3 searches per run, rotating; each country × month re-checked about every 2 days | free plan, 250/month; bot caps at 200 |
+
+Why two: in a Dec 2026 test, Travelpayouts' cache had almost no fares from Jakarta 4–6 months out (even Jakarta→Singapore returned 0). Its data is what other people searched recently. Travel Explore returns, per search, every destination in a country with Google's current cheapest 1-week round trip, plus its airline and stops. Countries are set in `providers.serpapi.explore.countries` as Google IDs (find others on Wikidata, property "Freebase ID").
+
+Without the `SERPAPI_KEY` secret, the Explore part is skipped and logged. Everything else still runs.
+
 ### Current setup
 Round trips from **Jakarta (JKT: CGK + HLP) to anywhere**, 5–8 nights, priced in **IDR**. Each destination the API returns (JKT-DPS, JKT-SIN, JKT-NRT, ...) is tracked as its own route with its own "usual" price.
 
@@ -73,7 +83,7 @@ History stores **one row per destination per run**: that run's cheapest fare. Ea
 
 1. **Telegram bot:** message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token. Then send any message to your new bot and open `https://api.telegram.org/bot<TOKEN>/getUpdates`. Your chat id is `result[0].message.chat.id`.
 2. **Travelpayouts:** sign up at travelpayouts.com, then go to Profile → **API token** and copy it.
-3. **(Optional) SerpApi:** sign up on the **Free** plan and copy the API key. **Do not add a card.**
+3. **SerpApi** (needed for the 6 countries): sign up at serpapi.com on the **Free** plan and copy the API key from the dashboard. **Do not add a card.** Save it as the `SERPAPI_KEY` secret.
 4. **GitHub repo:** create a repo (private or public) and push this folder. Under Settings → Secrets and variables → Actions → *New repository secret*, add:
    `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TRAVELPAYOUTS_TOKEN`, and optionally `SERPAPI_KEY`.
    Then go to Settings → Actions → General → Workflow permissions and make sure "Read and write" is allowed, or rely on the `permissions:` block in the workflow.

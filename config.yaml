@@ -24,42 +24,10 @@ routes:
     max_price: null          # e.g. 3000000 to also alert on any fare under Rp3jt
     direct_only: false
 
-  # Fixed destinations, searched on every run (one call per city per month).
-  # "Anywhere" alone only sees routes other people searched recently, which is thin
-  # 4+ months out; a named destination returns far more dates and airlines.
-  - origin: "JKT"
-    destination:
-      # South Korea
-      - SEL   # Seoul (ICN + GMP)
-      - PUS   # Busan
-      - CJU   # Jeju
-      # Japan
-      - TYO   # Tokyo (NRT + HND)
-      - OSA   # Osaka (KIX + ITM)
-      - FUK   # Fukuoka
-      - SPK   # Sapporo
-      - NGO   # Nagoya
-      - OKA   # Okinawa
-      # Kazakhstan
-      - ALA   # Almaty
-      - NQZ   # Astana
-      # China
-      - BJS   # Beijing (PEK + PKX)
-      - SHA   # Shanghai (PVG + SHA)
-      - CAN   # Guangzhou
-      - SZX   # Shenzhen
-      - CTU   # Chengdu
-      - KMG   # Kunming
-      # Uzbekistan
-      - TAS   # Tashkent
-      - SKD   # Samarkand
-      # Morocco
-      - CMN   # Casablanca
-      - RAK   # Marrakech
-    trip: round_trip
-    trip_length_days: [5, 8]
-    max_price: null
-    direct_only: false
+  # You can also list fixed destinations here (destination: [SEL, TYO, ...]), one call per
+  # city per month. Tested Dec 2026: Travelpayouts' cache had ~0 fares from Jakarta to
+  # Korea/Japan/China/Kazakhstan/Uzbekistan/Morocco 4-6 months out, so those countries
+  # are covered by Google Travel Explore instead (providers.serpapi.explore below).
 
 # Fares are split into two groups, each with its own "usual" price and alerts:
 #   1. "LCC (no bag)": low-cost airlines below on INTERNATIONAL routes (checked bag usually extra)
@@ -114,7 +82,9 @@ alerts:
   below_usual_pct: 30       # alert when a route's cheapest fare is >= 30% below its usual price
   usual_window_days: 60     # "usual" = median of that route's cheapest fare per run over this window
   min_history_days: 14      # need this much history for a route before judging "usual"
-  min_history_points: 20    # ...and at least this many runs that saw the route
+  min_history_points: 8     # ...and at least this many runs that saw the route
+                            # (Explore re-checks each country every ~2 days, so ~7 points per 2 weeks:
+                            #  expect first "below usual" alerts for those countries after ~2-3 weeks)
   percentile: null          # optional extra rule, e.g. 10 = alert at <= 10th percentile
   drop_pct: null            # optional extra rule, e.g. 15 = alert on a 15% drop vs last run
   dedupe_days: 7            # don't re-alert the same route within this many days
@@ -131,11 +101,33 @@ providers:
   travelpayouts:
     enabled: true
     # Self-imposed safety cap (Travelpayouts is free; its documented limit is 600 calls/minute).
-    # 22 routes (anywhere + 21 cities) x 3 months x 2 runs/day x 30 days = ~3,960/month.
-    monthly_call_cap: 5000
+    # 1 route x 3 months x 2 runs/day x 31 days = ~186/month.
+    monthly_call_cap: 2000
   serpapi:
-    enabled: false          # OFF by default. Only confirms top candidates.
-    monthly_call_cap: 200   # 80% of the 250/month free plan
-    max_calls_per_run: 2    # 1 to 3
+    # Free plan: 250 searches/month, no card. Needs the SERPAPI_KEY secret; skipped without it.
+    enabled: true
+    monthly_call_cap: 200   # hard stop at 80% of the free 250/month
     hl: en
     gl: id
+    # Google Travel Explore: "Jakarta -> anywhere in <country>, 1-week trip in <month>".
+    # Each search returns every destination in that country with Google's cheapest price.
+    explore:
+      enabled: true
+      origin: JKT                # label used for routes (JKT-TYO, ...)
+      departure_id: "CGK,HLP"    # Jakarta's airports
+      travel_duration: 2         # 1 = weekend, 2 = one week, 3 = two weeks
+      trip_length_days: [5, 8]
+      min_days_in_month: 7       # skip a calendar month with < 7 days inside the window
+      # 6 countries x ~2 months = ~12 searches per full sweep. 3 per run x 60 runs = 180/month,
+      # so each country+month is re-checked about every 2 days.
+      searches_per_run: 3
+      countries:                 # Google (Freebase) IDs, verified on Wikidata
+        KR: "/m/06qd3"           # South Korea
+        JP: "/m/03_3d"           # Japan
+        KZ: "/m/047lj"           # Kazakhstan
+        CN: "/m/0d05w3"          # China
+        UZ: "/m/07t_x"           # Uzbekistan
+        MA: "/m/04wgh"           # Morocco
+    # Optional: re-check alerted fares on Google Flights (uses extra searches). Off.
+    confirm_alerts: false
+    max_calls_per_run: 2

@@ -1,18 +1,111 @@
-"""SerpApi Google Flights: optional live confirmation. OFF by default.
+"""SerpApi: Google Travel Explore (country-wide live prices) and Google Flights (optional confirm).
 
-Only used to double-check the top 1-3 candidate deals per run, inside a hard
-monthly cap set below the free plan's quota.
+Free plan: 250 searches/month, no card. Every request here counts as one search,
+and the bot's own cap (config providers.serpapi.monthly_call_cap) stops well below that.
+
+Travel Explore: one search = "from Jakarta to anywhere in <country>, 1-week trip in
+<month>". It returns each destination in that country with Google's current cheapest
+round trip (price, dates, airline, stops).
 """
 from __future__ import annotations
 
-from . import Offer, get_json
+from datetime import date, timedelta
+
+from . import Offer, ProviderError, get_json
 
 URL = "https://serpapi.com/search.json"
 NAME = "serpapi"
+SOURCE = "google_explore"
+
+
+def explore(departure_id: str, area_id: str, month: int, api_key: str, currency: str,
+            travel_duration: int = 2, gl: str = "id", hl: str = "en") -> dict:
+    """One Travel Explore search (1 SerpApi credit)."""
+    params = {
+        "engine": "google_travel_explore",
+        "departure_id": departure_id,
+        "arrival_area_id": area_id,
+        "month": month,
+        "travel_duration": travel_duration,   # 1 weekend, 2 one week, 3 two weeks
+        "type": 1,                            # round trip
+        "travel_mode": 1,                     # flights only
+        "currency": currency.upper(),
+        "gl": gl,
+        "hl": hl,
+        "api_key": api_key,
+    }
+    data = get_json(URL, params)
+    if data.get("error"):
+        raise ProviderError(f"serpapi: {data['error']}")
+    return data
+
+
+def parse_explore(data: dict, origin: str, airport_city: dict, currency: str,
+                  trip_length_days=None, default_nights: int = 7) -> list[Offer]:
+    """Turn Travel Explore destinations into Offers keyed by city code (NRT -> TYO)."""
+    lo, hi = (trip_length_days or [0, 365])[:2]
+    offers = []
+    for d in data.get("destinations") or []:
+        price = d.get("flight_price")
+        airport = ((d.get("destination_airport") or {}).get("code") or "").upper()
+        start = (d.get("start_date") or "")[:10]
+        if not isinstance(price, (int, float)) or not airport or not start:
+            continue
+        end = (d.get("end_date") or "")[:10]
+        if not end:  # not always returned; Explore's "1 week" trips are 7 nights
+            end = (date.fromisoformat(start) + timedelta(days=default_nights)).isoformat()
+        nights = (date.fromisoformat(end) - date.fromisoformat(start)).days
+        if not lo <= nights <= hi:
+            continue
+        city = airport_city.get(airport, airport)
+        offers.append(
+            Offer(
+                route=f"{origin}-{city}",
+                origin=origin,
+                destination=city,
+                depart_date=start,
+                return_date=end,
+                price=float(price),
+                currency=currency.upper(),
+                source=SOURCE,
+                link=d.get("link") or "",
+                extra={
+                    "airline": (d.get("airline_code") or "").upper(),
+                    "airline_name": d.get("airline") or "",
+                    "transfers": d.get("number_of_stops"),
+                    "destination_airport": airport,
+                    "place_name": d.get("name") or "",
+                },
+            )
+        )
+    return offers
+
+
+def explore_targets(countries: dict[str, str], window_start: date, window_end: date,
+                    min_days: int = 7) -> list[tuple[str, str, int, int]]:
+    """(country, area_id, year, month) for every country x calendar month with >= min_days of window."""
+    months, d = [], date(window_start.year, window_start.month, 1)
+    while d <= window_end:
+        nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+        days = (min(nxt - timedelta(days=1), window_end) - max(d, window_start)).days + 1
+        if days >= min_days:
+            months.append((d.year, d.month))
+        d = nxt
+    return [(c, area, y, m) for (y, m) in months for c, area in countries.items()]
+
+
+def pick_batch(targets: list, cursor: int, n: int) -> tuple[list, int]:
+    """Round-robin: the next n targets after `cursor`, and the new cursor."""
+    if not targets or n <= 0:
+        return [], cursor
+    n = min(n, len(targets))
+    start = cursor % len(targets)
+    batch = [targets[(start + i) % len(targets)] for i in range(n)]
+    return batch, (start + n) % len(targets)
 
 
 def confirm(offer: Offer, currency: str, api_key: str, hl: str = "en", gl: str = "us") -> float | None:
-    """Return the lowest live price Google Flights shows for this offer's dates, or None."""
+    """Google Flights: lowest live price for this offer's exact dates, or None."""
     params = {
         "engine": "google_flights",
         # Prefer the exact airports (CGK) over city codes (JKT), which Google may not accept.

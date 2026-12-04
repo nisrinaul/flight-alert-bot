@@ -107,7 +107,7 @@ def _alert_lines(a: dict, names: dict, cities: dict, note_fn) -> list[str]:
     dates = o.depart_date + (f" → {o.return_date}" if o.return_date else " (one-way)")
     vs = a.get("vs_usual_pct")
     vs_txt = f"{vs:+.0f}% vs usual {a['usual']:,.0f}" if vs is not None else "no usual price yet"
-    airline = airline_label(o.extra.get("airline", ""), names)
+    airline = airline_label(o.extra.get("airline", ""), names, o.extra.get("airline_name", ""))
     stops = stops_label(o.extra.get("transfers"))
     route = f"{place_label(o.origin, cities)} → {place_label(o.destination, cities)}"
     lines = [
@@ -125,7 +125,9 @@ def _alert_lines(a: dict, names: dict, cities: dict, note_fn) -> list[str]:
     lines.append(f"Why: {html.escape(', '.join(a['reasons']))}")
     if a.get("live_price") is not None:
         lines.append(f"Live check (Google Flights): {a['live_price']:,.0f} {html.escape(o.currency)}")
-    lines.append(f"Source: {html.escape(o.source)} (cached, verify before booking)")
+    source = ("Google (live when checked, via SerpApi)" if o.source == "google_explore"
+              else f"{o.source} (cached, verify before booking)")
+    lines.append(f"Source: {html.escape(source)}")
     lines.append(
         f'🔗 <a href="{html.escape(google_flights_link(o, cities))}">Google Flights</a> · '
         f'<a href="{html.escape(aviasales_link(o))}">Aviasales</a>'

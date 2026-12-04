@@ -213,6 +213,56 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(serpapi.lowest_price(data), 480)
 
 
+EXPLORE_JP = {"destinations": [
+    {"name": "Tokyo", "country": "Japan", "destination_airport": {"code": "NRT"}, "start_date": "2027-05-10",
+     "end_date": "2027-05-17", "flight_price": 5_400_000, "airline": "Garuda Indonesia", "airline_code": "GA",
+     "number_of_stops": 0},
+    {"name": "Osaka", "destination_airport": {"code": "KIX"}, "start_date": "2027-05-12",
+     "flight_price": 4_900_000, "airline": "Scoot", "airline_code": "TR", "number_of_stops": 1},   # no end_date
+    {"name": "Sapporo", "destination_airport": {"code": "CTS"}, "start_date": "2027-05-01",
+     "end_date": "2027-05-15", "flight_price": 6_000_000, "airline_code": "JL"},                   # 14 nights
+    {"name": "Broken", "destination_airport": {"code": "XXX"}, "start_date": "2027-05-01"},          # no price
+]}
+AIRPORT_CITY = {"NRT": "TYO", "HND": "TYO", "KIX": "OSA", "CTS": "SPK"}
+
+
+class ExploreTests(unittest.TestCase):
+    def test_parse_maps_airports_to_cities_and_filters_nights(self):
+        got = serpapi.parse_explore(EXPLORE_JP, "JKT", AIRPORT_CITY, "idr", [5, 8])
+        self.assertEqual([(o.route, o.return_date, o.price) for o in got],
+                         [("JKT-TYO", "2027-05-17", 5_400_000), ("JKT-OSA", "2027-05-19", 4_900_000)])
+        self.assertEqual(got[0].extra["airline"], "GA")
+        self.assertEqual(got[0].extra["airline_name"], "Garuda Indonesia")
+        self.assertEqual(got[0].source, "google_explore")
+
+    def test_targets_skip_months_with_few_window_days(self):
+        from datetime import date
+        t = serpapi.explore_targets({"JP": "/m/03_3d", "KR": "/m/06qd3"}, date(2027, 4, 3), date(2027, 6, 3))
+        self.assertEqual([(c, y, m) for c, _, y, m in t],
+                         [("JP", 2027, 4), ("KR", 2027, 4), ("JP", 2027, 5), ("KR", 2027, 5)])
+
+    def test_round_robin_batches_cover_everything(self):
+        targets = list(range(12))
+        seen, cursor = [], 0
+        for _ in range(4):
+            batch, cursor = serpapi.pick_batch(targets, cursor, 3)
+            seen += batch
+        self.assertEqual(sorted(seen), targets)
+        batch, cursor = serpapi.pick_batch(targets, 11, 3)   # wraps around
+        self.assertEqual(batch, [11, 0, 1])
+
+    def test_airline_label_falls_back_to_name(self):
+        from providers import reference
+        self.assertEqual(reference.airline_label("", {}, "Scoot"), "Scoot")
+        self.assertEqual(reference.airline_label("TR", {}, "Scoot"), "Scoot (TR)")
+
+    def test_shipped_explore_budget_fits_free_plan(self):
+        cfg = main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml"), encoding="utf-8"))
+        sp = cfg["providers"]["serpapi"]
+        self.assertLessEqual(sp["explore"]["searches_per_run"] * 2 * 31, sp["monthly_call_cap"])
+        self.assertLessEqual(sp["monthly_call_cap"], 250 * 0.8)
+
+
 class RouteListTests(unittest.TestCase):
     def test_destination_list_expands(self):
         routes = main.expand_routes([ANY, {**ANY, "destination": ["sel", "TYO"], "max_price": 5}])
@@ -493,6 +543,47 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(fm.call_args_list), n_routes * 3)   # one call per route per month
         rows = read_history(os.path.join(tmp, "history.csv"))
         self.assertEqual([(r["depart_date"], r["price"]) for r in rows], [("2027-04-03", 1_000_000.0)])
+
+    def test_explore_runs_three_searches_rotates_and_records(self):
+        tmp = tempfile.mkdtemp()
+        env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=[]), \
+             mock.patch.object(main.reference, "load_airport_cities", return_value=AIRPORT_CITY), \
+             mock.patch.object(serpapi, "explore", return_value=EXPLORE_JP) as ex, \
+             mock.patch("alerts.requests.post") as post:
+            post.return_value.ok = True
+            self.assertEqual(main.main(["--state-dir", tmp]), 0)
+            first_areas = [c[0][1] for c in ex.call_args_list]
+            self.assertEqual(len(first_areas), 3)
+            ex.reset_mock()
+            main.main(["--state-dir", tmp])
+            second_areas = [c[0][1] for c in ex.call_args_list]
+        self.assertEqual(len(second_areas), 3)
+        self.assertNotEqual(first_areas, second_areas)            # rotation moved on
+        import json
+        usage = json.load(open(os.path.join(tmp, "usage.json")))
+        self.assertEqual(usage["calls"]["serpapi"], 6)
+        routes = {r["route"] for r in read_history(os.path.join(tmp, "history.csv"))}
+        self.assertIn("JKT-TYO", routes)
+        self.assertIn("JKT-OSA (LCC)", routes)                      # Scoot to Japan = no-bag group
+
+    def test_explore_stops_at_cap(self):
+        tmp = tempfile.mkdtemp()
+        import json
+        os.makedirs(tmp, exist_ok=True)
+        json.dump({"month": NOW.strftime("%Y-%m"), "calls": {"serpapi": 199}, "warned": ["serpapi"],
+                   "last_heartbeat": NOW.strftime("%Y-%m")}, open(os.path.join(tmp, "usage.json"), "w"))
+        env = {"TRAVELPAYOUTS_TOKEN": "t", "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1", "SERPAPI_KEY": "k"}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(travelpayouts, "fetch_month", return_value=[]), \
+             mock.patch.object(main.reference, "load_airport_cities", return_value=AIRPORT_CITY), \
+             mock.patch.object(serpapi, "explore", return_value=EXPLORE_JP) as ex, \
+             mock.patch("alerts.requests.post") as post:
+            post.return_value.ok = True
+            main.main(["--state-dir", tmp])
+        self.assertEqual(ex.call_count, 1)                          # 199 -> 200, then hard stop
+        self.assertEqual(json.load(open(os.path.join(tmp, "usage.json")))["calls"]["serpapi"], 200)
 
     def test_dry_run_sends_nothing_and_writes_nothing(self):
         tmp = tempfile.mkdtemp()

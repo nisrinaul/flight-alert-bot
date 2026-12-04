@@ -56,7 +56,8 @@ def build(route_best: dict, history: list[dict], now: datetime, cities: dict, ai
             lines.append(
                 f"• {html.escape(place_label(o.destination, cities))}: <b>{o.price:,.0f}</b>{bag} · "
                 f"{o.depart_date[5:]}→{o.return_date[5:]} · "
-                f"{html.escape(airline_label(o.extra.get('airline', ''), airlines))} · {vs_txt}"
+                f"{html.escape(airline_label(o.extra.get('airline', ''), airlines, o.extra.get('airline_name', '')))}"
+                f" · {vs_txt}"
             )
         chart_routes += [o.route for o, _, _ in items[:3]]
 
