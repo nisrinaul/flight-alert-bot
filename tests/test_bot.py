@@ -259,7 +259,7 @@ class ExploreTests(unittest.TestCase):
     def test_shipped_serpapi_budget_fits_free_plan(self):
         cfg = main.yaml.safe_load(open(os.path.join(main.HERE, "config.yaml"), encoding="utf-8"))
         sp = cfg["providers"]["serpapi"]
-        per_run = sp["explore"]["searches_per_run"] + sum(c["searches_per_run"] for c in sp.get("flight_checks", []))
+        per_run = sp["explore"]["searches_per_run"] + sp["flight_checks"]["searches_per_run"]
         self.assertLessEqual(per_run * 2 * 30, sp["monthly_call_cap"])
         self.assertLessEqual(sp["monthly_call_cap"], 250 * 0.8)
 
@@ -584,15 +584,17 @@ class RunTests(unittest.TestCase):
             post.return_value.ok = True
             self.assertEqual(main.main(["--state-dir", tmp]), 0)
             first_areas = [c[0][1] for c in ex.call_args_list]
-            first_dates = [c[0][2] for c in fs.call_args_list]
+            first_dates = [(c[0][1], c[0][2]) for c in fs.call_args_list]
             ex.reset_mock()
             fs.reset_mock()
             main.main(["--state-dir", tmp])
             second_areas = [c[0][1] for c in ex.call_args_list]
-            second_dates = [c[0][2] for c in fs.call_args_list]
+            second_dates = [(c[0][1], c[0][2]) for c in fs.call_args_list]
         self.assertEqual((len(first_areas), len(second_areas)), (2, 2))
         self.assertNotEqual(first_areas, second_areas)            # explore rotation moved on
-        self.assertEqual((first_dates, second_dates), (["2027-04-03"], ["2027-04-07"]))   # date rotation
+        self.assertEqual((first_dates, second_dates),              # cities alternate, CGK departure
+                         ([("ICN", "2027-04-03")], [("TAS", "2027-04-03")]))
+        self.assertEqual(fs.call_args_list[0][0][0], "CGK")
         import json
         usage = json.load(open(os.path.join(tmp, "usage.json")))
         self.assertEqual(usage["calls"]["serpapi"], 6)

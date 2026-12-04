@@ -19,8 +19,10 @@ Each run (2×/day, from GitHub Actions cron):
 | Source | Covers | How often | Cost |
 |---|---|---|---|
 | **Travelpayouts** (cached Aviasales searches) | Jakarta → **anywhere** | every run (2×/day) | free |
-| **Google Travel Explore via SerpApi** (live Google prices) | Jakarta → anywhere in **Japan, Kazakhstan, China, Uzbekistan, Morocco** | 2 searches per run, rotating; each country × month re-checked about every 2.5 days | free plan, 250/month; bot caps at 200 (shared) |
-| **Google Flights via SerpApi** (exact dates) | Jakarta → **Seoul** (Explore returns nothing for South Korea) | 1 date pair per run, rotating (depart every 4 days, 7 nights); alerts also show Google's "typical price" range | same quota (~60/month) |
+| **Google Travel Explore via SerpApi** (live Google prices) | Jakarta (CGK) → anywhere in **Japan, Kazakhstan, China** | 2 searches per run, rotating; each country × month re-checked about every 1.5 days | free plan, 250/month; bot caps at 200 (shared) |
+| **Google Flights via SerpApi** (exact dates) | Jakarta (CGK) → **Seoul, Tashkent, Casablanca** | 1 search per run, cycling cities and date pairs (depart every 4 days, 7 nights); alerts also show Google's "typical price" range | same quota (~60/month) |
+
+Why the split (tested Dec 2026): Explore returned nothing for South Korea, and for Uzbekistan and Morocco it listed cities but no prices 4+ months out. Exact-date Google Flights searches do return prices for them. Including Halim (HLP) as a departure airport made Google return nothing, so searches use CGK only.
 
 Why two: in a Dec 2026 test, Travelpayouts' cache had almost no fares from Jakarta 4–6 months out (even Jakarta→Singapore returned 0). Its data is what other people searched recently. Travel Explore returns, per search, every destination in a country with Google's current cheapest 1-week round trip, plus its airline and stops. Countries are set in `providers.serpapi.explore.countries` as Google IDs (find others on Wikidata, property "Freebase ID").
 

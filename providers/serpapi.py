@@ -106,7 +106,8 @@ def pick_batch(targets: list, cursor: int, n: int) -> tuple[list, int]:
 
 def is_free_error(err: Exception) -> bool:
     """SerpApi doesn't charge for searches that error out or come back empty."""
-    return "Empty results" in str(err) or "HTTP 4" in str(err) or "HTTP 5" in str(err)
+    s = str(err)
+    return any(t in s for t in ("Empty results", "hasn't returned any results", "HTTP 4", "HTTP 5"))
 
 
 def date_pairs(start: date, end: date, nights: int = 7, step_days: int = 4) -> list[tuple[str, str]]:

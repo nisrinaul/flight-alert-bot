@@ -114,30 +114,33 @@ providers:
     explore:
       enabled: true
       origin: JKT                # label used for routes (JKT-TYO, ...)
-      departure_id: "CGK,HLP"    # Jakarta's airports
+      departure_id: "CGK"        # Soekarno-Hatta (adding Halim/HLP made Google return nothing)
       travel_duration: 2         # 1 = weekend, 2 = one week, 3 = two weeks
       trip_length_days: [5, 8]
       min_days_in_month: 7       # skip a calendar month with < 7 days inside the window
-      # 5 countries x ~2 months = ~10 searches per full sweep. 2 per run x 60 runs = 120/month,
-      # so each country+month is re-checked about every 2.5 days.
+      # 3 countries x ~2 months = ~6 searches per full sweep. 2 per run x 60 runs = 120/month,
+      # so each country+month is re-checked about every 1.5 days.
       searches_per_run: 2
       countries:                 # Google (Freebase) IDs, verified on Wikidata
-        # South Korea (/m/06qd3) is left out: Explore returns empty results for it
-        # (tested Dec 2026, even for Seoul/ICN). It's covered by flight_checks below.
         JP: "/m/03_3d"           # Japan
         KZ: "/m/047lj"           # Kazakhstan
         CN: "/m/0d05w3"          # China
-        UZ: "/m/07t_x"           # Uzbekistan
-        MA: "/m/04wgh"           # Morocco
-    # Exact-date Google Flights searches for places Explore doesn't cover. Each run checks the
-    # next date pair (depart every step_days, stay `nights`). 1 per run x 60 = 60/month.
+        # Tested Dec 2026, so these are covered by flight_checks below instead:
+        #   South Korea (/m/06qd3): Explore returns empty results, even for Seoul/ICN
+        #   Uzbekistan (/m/07t_x), Morocco (/m/04wgh): cities listed but no prices 4+ months out
+    # Exact-date Google Flights searches for places Explore can't price. Each run checks the
+    # next (city, date pair), cycling through the cities: depart every step_days, stay `nights`.
+    # 1 per run x 60 = 60/month, so each city gets a fresh price about every 1.5 days.
     # Also returns Google's own "typical price" range, shown in alerts.
     flight_checks:
-      - city: SEL                # route label (JKT-SEL)
-        arrival_id: "ICN,GMP"    # Seoul's airports
-        nights: 7
-        step_days: 4
-        searches_per_run: 1
+      departure_id: "CGK"
+      nights: 7
+      step_days: 4
+      searches_per_run: 1
+      cities:
+        - {city: SEL, arrival_id: ICN}   # Seoul (South Korea)
+        - {city: TAS, arrival_id: TAS}   # Tashkent (Uzbekistan)
+        - {city: CMN, arrival_id: CMN}   # Casablanca (Morocco)
     # Total SerpApi use: 120 (explore) + 60 (flight checks) = ~180/month, under the 200 cap.
     # Optional: re-check alerted fares on Google Flights (uses extra searches). Off.
     confirm_alerts: false

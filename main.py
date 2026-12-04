@@ -160,30 +160,30 @@ def fetch_explore(cfg, budget: Budget, alert_state: dict, start: date, end: date
             log.warning("explore %s %d-%02d failed: %s", country, y, m, e)
     alert_state["explore_cursor"] = cursor
 
-    # Exact-date Google Flights checks for places Explore doesn't cover (e.g. South Korea).
-    for chk in sp.get("flight_checks") or []:
-        pairs = serpapi.date_pairs(start, end, int(chk.get("nights", 7)), int(chk.get("step_days", 4)))
-        ckey = f"flights_cursor_{chk['city']}"
-        batch, alert_state[ckey] = serpapi.pick_batch(pairs, int(alert_state.get(ckey, 0)),
-                                                       int(chk.get("searches_per_run", 1)))
-        for outbound, inbound in batch:
-            if not budget.can_call(serpapi.NAME):
-                log.warning("serpapi monthly cap reached; skipping flight check %s", chk["city"])
-                break
-            budget.record(serpapi.NAME)
-            calls += 1
-            try:
-                data = serpapi.flights_search(ex.get("departure_id", "CGK,HLP"), chk["arrival_id"], outbound,
-                                              inbound, key, currency, sp.get("gl", "id"), sp.get("hl", "en"))
-                got = serpapi.parse_flights(data, ex.get("origin", "JKT"), chk["city"], outbound, inbound, currency)
-                log.info("flights %s %s→%s: %s", chk["city"], outbound, inbound,
-                         f"{got[0].price:,.0f}" if got else "no itineraries")
-                offers += got
-            except ProviderError as e:
-                if serpapi.is_free_error(e):
-                    budget.record(serpapi.NAME, -1)
-                errors += 1
-                log.warning("flights %s %s failed: %s", chk["city"], outbound, e)
+    # Exact-date Google Flights checks for places Explore can't price (Seoul, Tashkent, Casablanca).
+    fc = sp.get("flight_checks") or {}
+    pairs = serpapi.date_pairs(start, end, int(fc.get("nights", 7)), int(fc.get("step_days", 4)))
+    fc_targets = [(c, p) for p in pairs for c in fc.get("cities") or []]   # cities alternate run to run
+    fc_batch, alert_state["flights_cursor"] = serpapi.pick_batch(
+        fc_targets, int(alert_state.get("flights_cursor", 0)), int(fc.get("searches_per_run", 1)))
+    for chk, (outbound, inbound) in fc_batch:
+        if not budget.can_call(serpapi.NAME):
+            log.warning("serpapi monthly cap reached; skipping flight check %s", chk["city"])
+            break
+        budget.record(serpapi.NAME)
+        calls += 1
+        try:
+            data = serpapi.flights_search(fc.get("departure_id", "CGK"), chk["arrival_id"], outbound,
+                                          inbound, key, currency, sp.get("gl", "id"), sp.get("hl", "en"))
+            got = serpapi.parse_flights(data, ex.get("origin", "JKT"), chk["city"], outbound, inbound, currency)
+            log.info("flights %s %s→%s: %s", chk["city"], outbound, inbound,
+                     f"{got[0].price:,.0f}" if got else "no itineraries")
+            offers += got
+        except ProviderError as e:
+            if serpapi.is_free_error(e):
+                budget.record(serpapi.NAME, -1)
+            errors += 1
+            log.warning("flights %s %s failed: %s", chk["city"], outbound, e)
     return offers, calls, errors
 
 
