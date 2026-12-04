@@ -1,6 +1,7 @@
 {
   "calls": {
-    "travelpayouts": 74
+    "serpapi": 3,
+    "travelpayouts": 77
   },
   "last_heartbeat": "2026-12",
   "month": "2026-12",

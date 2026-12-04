@@ -1,22 +1,29 @@
 {
+  "explore_cursor": 3,
   "health": {
     "bad_runs": 0,
     "last_error": "",
     "warned": false
   },
   "last_best": {
+    "JKT-AAP": 5067303.0,
+    "JKT-ALA": 12878604.0,
     "JKT-BIK": 10979386.0,
     "JKT-BKK": 4052441.0,
     "JKT-BTH": 3847170.0,
     "JKT-DPS": 3319807.0,
     "JKT-DTB": 3701067.0,
+    "JKT-FSZ (LCC)": 12253886.0,
+    "JKT-FUK": 7113800.0,
     "JKT-HKT": 3955206.0,
     "JKT-KUL": 3258626.0,
-    "JKT-LOP": 3438021.0,
+    "JKT-LOP": 3441820.0,
     "JKT-MCT": 10178044.0,
     "JKT-MOW": 12136806.0,
+    "JKT-NGO": 7233900.0,
     "JKT-NHA": 4780397.0,
     "JKT-OKA": 7782981.0,
+    "JKT-OSA": 6119927.0,
     "JKT-SOQ": 9674522.0,
     "JKT-SYD": 8729277.0,
     "JKT-TAS": 14506808.0
