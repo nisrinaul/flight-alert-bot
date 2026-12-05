@@ -1,6 +1,6 @@
 {
-  "explore_cursor": 0,
-  "flights_cursor": 5,
+  "explore_cursor": 2,
+  "flights_cursor": 6,
   "flights_cursor_SEL": 1,
   "health": {
     "bad_runs": 0,
@@ -10,7 +10,7 @@
   "last_best": {
     "JKT-AAP": 5067303.0,
     "JKT-AKJ": 14996300.0,
-    "JKT-ALA": 10128399.0,
+    "JKT-ALA": 9892042.0,
     "JKT-AOJ": 16203900.0,
     "JKT-ASJ": 22224000.0,
     "JKT-AXT": 14913900.0,
@@ -20,13 +20,13 @@
     "JKT-BTH": 3847170.0,
     "JKT-CAN": 5950383.0,
     "JKT-CKG": 6151900.0,
-    "JKT-CMN": 16444681.0,
+    "JKT-CMN": 29962400.0,
     "JKT-CTU": 6090500.0,
     "JKT-DPS": 2686715.0,
     "JKT-DTB": 3701067.0,
     "JKT-FKS": 15993600.0,
-    "JKT-FSZ (LCC)": 7049258.0,
-    "JKT-FUK": 7113800.0,
+    "JKT-FSZ (LCC)": 12099258.0,
+    "JKT-FUK": 9710200.0,
     "JKT-FUK (LCC)": 6935252.0,
     "JKT-GAJ": 19904000.0,
     "JKT-HAC": 14913900.0,
@@ -56,7 +56,7 @@
     "JKT-MOW": 13413700.0,
     "JKT-MYJ": 14913900.0,
     "JKT-NGO": 7233900.0,
-    "JKT-NGO (LCC)": 6623437.0,
+    "JKT-NGO (LCC)": 9994144.0,
     "JKT-NGS": 14913900.0,
     "JKT-NHA": 4780397.0,
     "JKT-NHA (LCC)": 4780397.0,
@@ -72,7 +72,7 @@
     "JKT-SHA": 5816300.0,
     "JKT-SHM": 21156400.0,
     "JKT-SOQ": 9387357.0,
-    "JKT-SPK": 9833900.0,
+    "JKT-SPK": 9797476.0,
     "JKT-SYD": 8729277.0,
     "JKT-SZX": 5759300.0,
     "JKT-TAK": 12000500.0,
@@ -85,7 +85,8 @@
     "JKT-TTJ": 14913900.0,
     "JKT-TYO": 6846071.0,
     "JKT-WKJ": 14913900.0,
-    "JKT-XMN": 6183100.0
+    "JKT-XMN": 6183100.0,
+    "JKT-YKS": 27481464.0
   },
   "last_digest": "2026-W49",
   "sent": {}
