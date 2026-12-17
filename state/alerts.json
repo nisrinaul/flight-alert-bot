@@ -1,6 +1,6 @@
 {
-  "explore_cursor": 4,
-  "flights_cursor": 25,
+  "explore_cursor": 6,
+  "flights_cursor": 26,
   "flights_cursor_SEL": 1,
   "health": {
     "bad_runs": 0,
@@ -10,7 +10,7 @@
   "last_best": {
     "JKT-AAP": 5066891.0,
     "JKT-AKJ": 14499200.0,
-    "JKT-ALA": 12850713.0,
+    "JKT-ALA": 12741184.0,
     "JKT-AOJ": 16279200.0,
     "JKT-ASJ": 22226400.0,
     "JKT-AXT": 17502000.0,
@@ -61,7 +61,7 @@
     "JKT-KUM": 60590900.0,
     "JKT-KWL": 18274800.0,
     "JKT-LBJ": 4098640.0,
-    "JKT-LOP": 3476336.0,
+    "JKT-LOP": 3487419.0,
     "JKT-LXA": 18214400.0,
     "JKT-LYA": 8568800.0,
     "JKT-MCT": 10178044.0,
@@ -95,7 +95,7 @@
     "JKT-SZX": 5663500.0,
     "JKT-TAK": 12596900.0,
     "JKT-TAO": 6136200.0,
-    "JKT-TAS": 16119900.0,
+    "JKT-TAS": 17271881.0,
     "JKT-TAS (LCC)": 14512151.0,
     "JKT-TJQ": 2483911.0,
     "JKT-TKS": 17852000.0,
