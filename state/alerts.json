@@ -1,6 +1,6 @@
 {
-  "explore_cursor": 2,
-  "flights_cursor": 51,
+  "explore_cursor": 4,
+  "flights_cursor": 52,
   "flights_cursor_SEL": 1,
   "health": {
     "bad_runs": 0,
@@ -108,7 +108,7 @@
     "JKT-SZX": 5827800.0,
     "JKT-TAK": 12596900.0,
     "JKT-TAO": 6676000.0,
-    "JKT-TAS": 15832100.0,
+    "JKT-TAS": 15260741.0,
     "JKT-TAS (LCC)": 13427468.0,
     "JKT-TJQ": 2483911.0,
     "JKT-TKS": 17852000.0,
