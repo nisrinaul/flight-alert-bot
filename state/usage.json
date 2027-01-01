@@ -1,9 +1,9 @@
 {
   "calls": {
-    "serpapi": 137,
-    "travelpayouts": 299
+    "serpapi": 3,
+    "travelpayouts": 4
   },
-  "last_heartbeat": "2026-12",
-  "month": "2026-12",
+  "last_heartbeat": "2027-01",
+  "month": "2027-01",
   "warned": []
 }
